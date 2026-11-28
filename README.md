@@ -1,4 +1,5 @@
-# OptionLab — should I protect my shares with a put?
+# OptionLab 
+## Should you protect your shares with a put?
 
 Live app: https://optionlab-finance-2026.streamlit.app/
 
@@ -9,7 +10,7 @@ Taylor (Delta–Gamma) approximation checked against full repricing.
 
 Semester project, Mathematics for finance.
 
-## What the tool answers
+## What our tool answers
 
 | Question | Tab |
 |---|---|
@@ -22,9 +23,7 @@ Semester project, Mathematics for finance.
 
 Baseline scenario: the shares alone. Alternative scenario: the shares plus one put per share.
 
-## Run it
-
-Python 3.10 or later.
+## Run it locally
 
 ```bash
 pip install -r requirements.txt
@@ -32,7 +31,7 @@ streamlit run app.py
 ```
 
 The app opens at http://localhost:8501. It needs an internet connection to reach Yahoo
-Finance; without one it falls back to the saved file for AAPL, MSFT and NVDA and says so.
+Finance (without one it falls back to our saved file `optionlab_data.csv` for AAPL, MSFT, NVDA, etc...).
 
 Run the checks of the mathematics:
 
@@ -103,7 +102,7 @@ To reproduce any figure, use the "Download the data and returns" button in the
   volatility, negative strike), shown live in the "Validation & limits" tab.
 - `tests/test_pricing.py` repeats these checks automatically.
 
-## Limits
+## Assumptions and Limitations
 
 The model assumes European exercise and constant volatility and rates, and ignores fees, taxes
 and discrete dividends. Listed equity options are usually American, so quoted put premiums are
@@ -122,5 +121,5 @@ daily closes, not real-time quotes. This is a teaching tool, not investment advi
 
 ## Use of AI
 
-Claude Code (Anthropic) was used as a coding assistant to restructure the application and
-write the tests. The team is responsible for the formulas, sources and claims.
+AI was used as a coding assistant to help redact the Read.ME file as well as 
+write the tests and refactor our code for cleanliness. The team is responsible for the formulas, sources and claims.
