@@ -38,7 +38,7 @@ from pricing import (
 )
 
 st.set_page_config(
-    page_title="OptionLab | Protéger ses actions avec un put",
+    page_title="OptionLab | Protecting shares with a put",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -54,17 +54,18 @@ RED = "#FB7185"
 MUTED = "#94A3B8"
 PLOT_BG = "rgba(0,0,0,0)"
 
-PERIODS = {"6mo": "6 mois", "1y": "1 an", "2y": "2 ans", "5y": "5 ans", "10y": "10 ans"}
+PERIODS = {"6mo": "6 months", "1y": "1 year", "2y": "2 years", "5y": "5 years", "10y": "10 years"}
 LOCAL_FILE = Path(__file__).resolve().parent / "optionlab_data.csv"
 LOCAL_COLS = {"AAPL": "AAPL_Adj_Close", "MSFT": "MSFT_Adj_Close", "NVDA": "NVDA_Adj_Close"}
-LOCAL_RETRIEVED = "18/11/2026 au plus tard (date d'ajout du fichier au dépôt)"
+LOCAL_RETRIEVED = "18 Nov 2026 at the latest (date the file was added to the repository)"
 
-MODEL_PREMIUM = "Prix du modèle"
-MANUAL_PREMIUM = "Prime saisie"
-HIST_VOL = "Historique"
-CUSTOM_VOL = "Personnalisée"
+MODEL_PREMIUM = "Model price"
+MANUAL_PREMIUM = "Entered premium"
+HIST_VOL = "Historical"
+CUSTOM_VOL = "Custom"
 MAX_DAYS = 1095
 DEFAULT_RATE_PCT = 3.0
+DATE = "%d %b %Y"
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,7 @@ def signed(x: float) -> str:
 def clean_yahoo_history(history: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     """Standardise Yahoo daily data and report every row that was dropped."""
     if history is None or history.empty or "Close" not in history:
-        raise ValueError("Aucun historique journalier exploitable sur Yahoo Finance.")
+        raise ValueError("No usable daily price history on Yahoo Finance.")
     adjusted = "Adj Close" if "Adj Close" in history.columns else "Close"
     data = pd.DataFrame({
         "Close": pd.to_numeric(history["Close"], errors="coerce"),
@@ -119,11 +120,11 @@ def clean_yahoo_history(history: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, 
     after_positive = len(data)
     data = data.loc[~data.index.duplicated(keep="last")].sort_index()
     report = {
-        "Lignes reçues": received,
-        "Supprimées : valeur manquante ou infinie": received - after_missing,
-        "Supprimées : cours ≤ 0": after_missing - after_positive,
-        "Supprimées : date en double": after_positive - len(data),
-        "Lignes conservées": len(data),
+        "Rows received": received,
+        "Dropped: missing or infinite value": received - after_missing,
+        "Dropped: price ≤ 0": after_missing - after_positive,
+        "Dropped: duplicate date": after_positive - len(data),
+        "Rows kept": len(data),
     }
     dates = pd.to_datetime(data.index)
     if dates.tz is not None:
@@ -131,7 +132,7 @@ def clean_yahoo_history(history: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, 
     data.index = dates
     data.index.name = "Date"
     if len(data) < 30:
-        raise ValueError("Au moins 30 clôtures valides sont nécessaires.")
+        raise ValueError("At least 30 valid closing prices are needed.")
     return data, report
 
 
@@ -148,11 +149,11 @@ def fetch_yahoo(ticker: str, period: str) -> tuple[pd.DataFrame, dict[str, int],
 def fallback_csv(ticker: str) -> tuple[pd.DataFrame, dict[str, int]]:
     """Saved download for three stocks, used only when Yahoo is unreachable."""
     if ticker not in LOCAL_COLS or not LOCAL_FILE.exists():
-        raise ValueError("Aucune sauvegarde locale pour ce ticker.")
+        raise ValueError("No saved file for this ticker.")
     raw = pd.read_csv(LOCAL_FILE, parse_dates=["Date"])
     col = LOCAL_COLS[ticker]
     if col not in raw:
-        raise ValueError(f"Colonne {col} absente du fichier de secours.")
+        raise ValueError(f"Column {col} is missing from the saved file.")
     data = raw[["Date", col]].set_index("Date")
     # The saved file only holds adjusted closes: it is used for both columns.
     return clean_yahoo_history(pd.DataFrame({"Close": data[col], "Adj Close": data[col]}))
@@ -166,7 +167,7 @@ def fetch_risk_free() -> tuple[float, str] | None:
         value = float(close.iloc[-1])
         if not -5.0 < value < 30.0:
             return None
-        return round(value, 2), f"{close.index[-1]:%d/%m/%Y}"
+        return round(value, 2), f"{close.index[-1]:{DATE}}"
     except Exception:
         return None
 
@@ -180,7 +181,7 @@ def fetch_expiries(ticker: str) -> tuple[str, ...]:
 def fetch_puts(ticker: str, expiry: str) -> pd.DataFrame:
     table = yf.Ticker(ticker).option_chain(expiry).puts
     if table is None or table.empty:
-        raise ValueError("Aucun put coté pour cette échéance.")
+        raise ValueError("No quoted put for this expiry.")
     return table.copy()
 
 
@@ -225,6 +226,7 @@ def beautify(fig: go.Figure, title: str = "", height: int = 380) -> go.Figure:
 
 
 def show_chart(fig: go.Figure) -> None:
+    """Print the chart title above the chart, so it never collides with the legend."""
     if fig.layout.meta:
         st.markdown(f"**{fig.layout.meta}**")
     st.plotly_chart(fig, width="stretch")
@@ -239,9 +241,9 @@ def reading(text: str) -> None:
 
 
 TAGS = (
-    '<span class="tag tag-obs">OBSERVÉ</span> donnée de marché historique &nbsp; '
-    '<span class="tag tag-calc">CALCULÉ</span> résultat d\'une formule &nbsp; '
-    '<span class="tag tag-hyp">HYPOTHÈSE</span> valeur choisie par l\'utilisateur'
+    '<span class="tag tag-obs">OBSERVED</span> historical market data &nbsp; '
+    '<span class="tag tag-calc">CALCULATED</span> result of a formula &nbsp; '
+    '<span class="tag tag-hyp">ASSUMPTION</span> value chosen by the user'
 )
 
 
@@ -251,44 +253,42 @@ TAGS = (
 def tab_decision(p: Position) -> None:
     summary = hedge_summary(p.S0, p.K, p.premium, p.T)
     N = p.shares
-    source = "prix du modèle Black–Scholes" if p.premium_is_model else "prime saisie"
+    source = "Black–Scholes model price" if p.premium_is_model else "entered premium"
 
-    st.markdown(
-        f"### Acheter un put {p.ticker} de strike {money(p.K)}, échéance dans {p.days} jours ?"
-    )
+    st.markdown(f"### Buy a put on {p.ticker} with strike {money(p.K)}, expiring in {p.days} days?")
     st.caption(
-        f"Position : {N:,} actions × {money(p.S0)} = {money(p.value)}. "
-        f"Prime retenue : {p.premium:,.4f} par action ({source}). "
-        "Sans put = scénario de base ; avec put = scénario alternatif."
+        f"Position: {N:,} shares × {money(p.S0)} = {money(p.value)}. "
+        f"Premium used: {p.premium:,.4f} per share ({source}). "
+        "Without the put = baseline scenario; with the put = alternative scenario."
     )
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        st.metric("Coût de la protection", money(N * p.premium))
-        st.caption(f"{summary['cost_pct']:.2%} de la position, payé aujourd'hui "
-                   f"(≈ {summary['cost_pct_annual']:.2%} par an).")
+        st.metric("Cost of protection", money(N * p.premium))
+        st.caption(f"{summary['cost_pct']:.2%} of the position, paid today "
+                   f"(≈ {summary['cost_pct_annual']:.2%} per year).")
     with c2:
-        st.metric("Perte maximale avec put", money(N * summary["max_loss"]))
-        st.caption(f"{summary['max_loss'] / p.S0:.2%} de la position, quelle que soit la baisse.")
+        st.metric("Maximum loss with put", money(N * summary["max_loss"]))
+        st.caption(f"{summary['max_loss'] / p.S0:.2%} of the position, however far the price falls.")
     with c3:
-        st.metric("Le put devient rentable sous", money(summary["payoff_threshold"]))
-        st.caption(f"Soit une baisse de plus de {1 - summary['payoff_threshold'] / p.S0:.1%} "
-                   "à l'échéance (strike − prime).")
+        st.metric("Put pays off below", money(summary["payoff_threshold"]))
+        st.caption(f"A fall of more than {1 - summary['payoff_threshold'] / p.S0:.1%} "
+                   "at expiry (strike − premium).")
     with c4:
-        st.metric("Position couverte gagnante dès", money(summary["breakeven"]))
-        st.caption(f"Soit une hausse de {summary['breakeven'] / p.S0 - 1:.1%} "
-                   "(cours actuel + prime).")
+        st.metric("Hedged position profits above", money(summary["breakeven"]))
+        st.caption(f"A rise of {summary['breakeven'] / p.S0 - 1:.1%} "
+                   "(current price + premium).")
 
     intrinsic = max(p.K - p.S0, 0.0)
     if p.premium < intrinsic:
-        st.warning(f"La prime saisie ({p.premium:,.4f}) est inférieure à la valeur intrinsèque "
-                   f"du put ({intrinsic:,.4f}). Une telle prime n'existe pas sur un marché : vérifier la saisie.")
+        st.warning(f"The entered premium ({p.premium:,.4f}) is below the put's intrinsic value "
+                   f"({intrinsic:,.4f}). No market would quote such a premium: check the input.")
     if p.model_price < 0.005:
-        st.info("Ce strike est si loin du cours que le modèle donne un put presque gratuit : "
-                "il ne protège que contre une chute extrême. Essayer un strike plus proche du cours.")
+        st.info("This strike is so far from the price that the model makes the put almost free: "
+                "it only protects against an extreme fall. Try a strike closer to the price.")
     if N % 100:
-        st.info(f"Un contrat d'option standard porte sur 100 actions : {N:,} actions ne se couvrent "
-                "pas exactement. Les calculs supposent un put par action.")
+        st.info(f"A standard option contract covers 100 shares, so {N:,} shares cannot be covered "
+                "exactly. The calculations assume one put per share.")
 
     # --- Profit at expiry: baseline vs alternative
     low = 0.5 * min(p.S0, p.K)
@@ -296,36 +296,37 @@ def tab_decision(p: Position) -> None:
     prices = np.linspace(low, high, 201)
     unhedged, hedged = pnl_at_expiry(p.S0, p.K, p.premium, prices)
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=prices, y=unhedged * N, name="Sans put (base)",
+    fig.add_trace(go.Scatter(x=prices, y=unhedged * N, name="Without put (baseline)",
                              line=dict(color=PURPLE, width=2.4, dash="dot")))
-    fig.add_trace(go.Scatter(x=prices, y=hedged * N, name="Avec put (alternative)",
+    fig.add_trace(go.Scatter(x=prices, y=hedged * N, name="With put (alternative)",
                              line=dict(color=TEAL, width=3)))
     fig.add_hline(y=0, line=dict(color=MUTED, width=1))
     strike_side, spot_side = ("top left", "top right") if p.K <= p.S0 else ("top right", "top left")
     fig.add_vline(x=p.S0, line_color=MUTED, line_dash="dot",
-                  annotation_text="Cours actuel", annotation_position=spot_side)
+                  annotation_text="Current price", annotation_position=spot_side)
     fig.add_vline(x=p.K, line_color=AMBER, line_dash="dot",
                   annotation_text="Strike", annotation_position=strike_side)
-    fig.update_xaxes(title="Cours de l'action à l'échéance (hypothèse)")
-    fig.update_yaxes(title="Gain ou perte de la position")
-    show_chart(beautify(fig, "Gain ou perte à l'échéance, sans et avec put", 420))
+    fig.update_xaxes(title="Share price at expiry (assumption)")
+    fig.update_yaxes(title="Profit or loss on the position")
+    show_chart(beautify(fig, "Profit or loss at expiry, without and with the put", 420))
 
     crash = 0.30
     crash_unhedged, crash_hedged = pnl_at_expiry(p.S0, p.K, p.premium, p.S0 * (1 - crash))
     if math.isclose(-float(crash_hedged), summary["max_loss"]):
-        capped = "et aucune baisse, même plus forte, ne peut coûter davantage"
+        capped = "and no fall, however large, can cost more"
     else:
-        capped = f"et la perte ne peut jamais dépasser {money(N * summary['max_loss'])}"
+        capped = f"and the loss can never exceed {money(N * summary['max_loss'])}"
     reading(
-        f"<b>Lecture.</b> Sans put, une baisse de {crash:.0%} coûte <b>{money(-float(crash_unhedged) * N)}</b>. "
-        f"Avec ce put, la même baisse coûte <b>{money(-float(crash_hedged) * N)}</b>, {capped}. "
-        f"En échange, {money(N * p.premium)} sont payés aujourd'hui : "
-        f"si le cours termine au-dessus de {money(summary['payoff_threshold'])}, la protection aura coûté plus "
-        "qu'elle n'a rapporté. L'outil chiffre cet arbitrage ; il ne dit pas s'il faut acheter."
+        f"<b>In plain words.</b> Without the put, a {crash:.0%} fall costs "
+        f"<b>{money(-float(crash_unhedged) * N)}</b>. With this put, the same fall costs "
+        f"<b>{money(-float(crash_hedged) * N)}</b>, {capped}. "
+        f"In exchange, {money(N * p.premium)} is paid today: "
+        f"if the share ends above {money(summary['payoff_threshold'])}, the protection will have cost more "
+        "than it paid back. The tool quantifies this trade-off; it does not say whether to buy."
     )
 
     # --- Which strike? Cost against protection
-    st.markdown("#### Quel strike choisir ? Le coût face à la protection")
+    st.markdown("#### Which strike? Cost against protection")
     levels = [0.80, 0.85, 0.90, 0.95, 1.00, 1.05]
     rows = []
     others = {round(p.S0 * lvl, 2) for lvl in levels if abs(p.S0 * lvl - p.K) > 0.01 * p.S0}
@@ -334,33 +335,33 @@ def tab_decision(p: Position) -> None:
         s = hedge_summary(p.S0, strike, premium, p.T)
         rows.append({
             "Strike": strike,
-            "Strike / cours": strike / p.S0,
-            "Prime modèle / action": premium,
-            "Coût (% position)": s["cost_pct"],
-            "Perte max (% position)": s["max_loss"] / p.S0,
-            "Rentable sous": s["payoff_threshold"],
-            "Choisi": "◀" if math.isclose(strike, round(p.K, 2)) else "",
+            "Strike / price": strike / p.S0,
+            "Model premium / share": premium,
+            "Cost (% of position)": s["cost_pct"],
+            "Max loss (% of position)": s["max_loss"] / p.S0,
+            "Pays off below": s["payoff_threshold"],
+            "Chosen": "◀" if math.isclose(strike, round(p.K, 2)) else "",
         })
     table = pd.DataFrame(rows)
     show_table(table.style.format({
-        "Strike": "{:,.2f}", "Strike / cours": "{:.0%}", "Prime modèle / action": "{:,.4f}",
-        "Coût (% position)": "{:.2%}", "Perte max (% position)": "{:.2%}", "Rentable sous": "{:,.2f}",
+        "Strike": "{:,.2f}", "Strike / price": "{:.0%}", "Model premium / share": "{:,.4f}",
+        "Cost (% of position)": "{:.2%}", "Max loss (% of position)": "{:.2%}", "Pays off below": "{:,.2f}",
     }))
-    st.caption("Toutes les lignes utilisent le prix du modèle, pour comparer à hypothèses égales. "
-               "Un strike plus haut protège mieux et coûte plus cher.")
+    st.caption("Every row uses the model price, so strikes are compared under the same assumptions. "
+               "A higher strike protects more and costs more.")
     grid = np.linspace(0.70, 1.10, 81) * p.S0
     premiums = np.array([black_scholes(p.S0, float(k), p.T, p.r, p.sigma, "Put", p.q).price for k in grid])
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=(p.S0 - grid + premiums) / p.S0 * 100, y=premiums / p.S0 * 100,
-                             name="Strikes de 70 % à 110 % du cours",
+                             name="Strikes from 70% to 110% of the price",
                              line=dict(color=TEAL, width=3),
                              customdata=grid, hovertemplate="Strike %{customdata:,.2f}<extra></extra>"))
     fig.add_trace(go.Scatter(x=[(p.S0 - p.K + p.model_price) / p.S0 * 100],
-                             y=[p.model_price / p.S0 * 100], mode="markers", name="Strike choisi",
+                             y=[p.model_price / p.S0 * 100], mode="markers", name="Chosen strike",
                              marker=dict(size=13, color=AMBER, line=dict(color="#101B31", width=2))))
-    fig.update_xaxes(title="Perte maximale (% de la position)")
-    fig.update_yaxes(title="Coût de la protection (% de la position)")
-    show_chart(beautify(fig, "Moins de perte possible = plus cher", 340))
+    fig.update_xaxes(title="Maximum loss (% of position)")
+    fig.update_yaxes(title="Cost of protection (% of position)")
+    show_chart(beautify(fig, "A smaller possible loss costs more", 340))
 
     quoted_puts(p)
 
@@ -375,12 +376,12 @@ def use_contract(strike: float, days: int, premium: float) -> None:
 
 def quoted_puts(p: Position) -> None:
     """Optional: real quoted put premiums, compared with the model price."""
-    with st.expander("Primes réellement cotées sur le marché (Yahoo Finance) — optionnel"):
-        st.caption("Les cotations peuvent être différées, absentes hors séance, ou indisponibles. "
-                   "Les options sur actions américaines sont de type américain : un écart avec le "
-                   "modèle européen est attendu et n'est pas une anomalie.")
+    with st.expander("Premiums actually quoted on the market (Yahoo Finance) — optional"):
+        st.caption("Quotes can be delayed, missing outside trading hours, or unavailable. "
+                   "Options on US shares are American-style: a gap with the European model "
+                   "is expected and is not an anomaly.")
         flag = f"chain_loaded_{p.ticker}"
-        if st.button("Charger les puts cotés", key=f"chain_button_{p.ticker}"):
+        if st.button("Load quoted puts", key=f"chain_button_{p.ticker}"):
             st.session_state[flag] = True
         if not st.session_state.get(flag, False):
             return
@@ -389,19 +390,19 @@ def quoted_puts(p: Position) -> None:
             days_to = {e: (date.fromisoformat(e) - today).days for e in fetch_expiries(p.ticker)}
             expiries = [e for e, d in days_to.items() if 1 <= d <= MAX_DAYS]
             if not expiries:
-                st.info("Aucune échéance cotée exploitable pour cet actif.")
+                st.info("No usable quoted expiry for this share.")
                 return
             closest = int(np.argmin([abs(days_to[e] - p.days) for e in expiries]))
-            expiry = st.selectbox("Échéance cotée", expiries, index=closest,
-                                  format_func=lambda e: f"{e} (dans {days_to[e]} jours)",
+            expiry = st.selectbox("Quoted expiry", expiries, index=closest,
+                                  format_func=lambda e: f"{e} (in {days_to[e]} days)",
                                   key=f"expiry_{p.ticker}")
             days_q = days_to[expiry]
             raw = fetch_puts(p.ticker, expiry)
             if "strike" not in raw:
-                raise ValueError("La chaîne ne contient pas de strikes exploitables.")
+                raise ValueError("The option chain holds no usable strikes.")
             raw = raw[(raw.strike >= 0.70 * p.S0) & (raw.strike <= 1.10 * p.S0)].sort_values("strike")
             if raw.empty:
-                st.info("Aucun strike coté entre 70 % et 110 % du cours pour cette échéance.")
+                st.info("No quoted strike between 70% and 110% of the price for this expiry.")
                 return
 
             def column(name: str) -> pd.Series:
@@ -418,37 +419,37 @@ def quoted_puts(p: Position) -> None:
             table = pd.DataFrame({
                 "Strike": raw.strike.astype(float),
                 "Bid": bid, "Ask": ask,
-                "Prime cotée": quote,
-                "Source": np.where(has_mid, "milieu bid/ask", "dernier prix"),
-                "Modèle BS": model,
-                "Cotée − modèle": quote - model,
-                "Vol. implicite Yahoo": column("impliedVolatility"),
+                "Quoted premium": quote,
+                "Source": np.where(has_mid, "bid/ask midpoint", "last price"),
+                "BS model": model,
+                "Quoted − model": quote - model,
+                "Yahoo implied vol.": column("impliedVolatility"),
             }).reset_index(drop=True)
             show_table(table.style.format({
-                "Strike": "{:,.2f}", "Bid": "{:,.2f}", "Ask": "{:,.2f}", "Prime cotée": "{:,.4f}",
-                "Modèle BS": "{:,.4f}", "Cotée − modèle": "{:+,.4f}", "Vol. implicite Yahoo": "{:.1%}",
+                "Strike": "{:,.2f}", "Bid": "{:,.2f}", "Ask": "{:,.2f}", "Quoted premium": "{:,.4f}",
+                "BS model": "{:,.4f}", "Quoted − model": "{:+,.4f}", "Yahoo implied vol.": "{:.1%}",
             }, na_rep="—"))
-            st.caption(f"Modèle calculé avec la volatilité de l'outil ({p.sigma:.2%}) et l'échéance cotée "
-                       f"({days_q} jours). Une prime cotée au-dessus du modèle signifie que le marché "
-                       "anticipe plus de volatilité que l'historique.")
+            st.caption(f"Model computed with the tool's volatility ({p.sigma:.2%}) and the quoted expiry "
+                       f"({days_q} days). A quoted premium above the model means the market expects "
+                       "more volatility than the history shows.")
 
-            usable = table[table["Prime cotée"] > 0]
+            usable = table[table["Quoted premium"] > 0]
             if usable.empty:
-                st.info("Aucune prime cotée exploitable pour cette échéance.")
+                st.info("No usable quoted premium for this expiry.")
                 return
             strikes = usable["Strike"].tolist()
-            chosen = st.selectbox("Contrat à utiliser dans l'outil", strikes,
+            chosen = st.selectbox("Contract to use in the tool", strikes,
                                   index=int(np.argmin(np.abs(np.asarray(strikes) - p.K))),
                                   format_func=lambda k: f"Strike {k:,.2f}",
                                   key=f"quoted_strike_{p.ticker}_{expiry}")
             row = usable[usable["Strike"] == chosen].iloc[0]
             st.button(
-                f"Utiliser ce contrat : strike {chosen:,.2f}, prime {row['Prime cotée']:,.4f}",
-                on_click=use_contract, args=(chosen, days_q, float(row["Prime cotée"])),
+                f"Use this contract: strike {chosen:,.2f}, premium {row['Quoted premium']:,.4f}",
+                on_click=use_contract, args=(chosen, days_q, float(row["Quoted premium"])),
                 key=f"use_contract_{p.ticker}",
             )
         except Exception as exc:
-            st.warning(f"Puts cotés indisponibles : {exc}")
+            st.warning(f"Quoted puts unavailable: {exc}")
 
 
 # -----------------------------------------------------------------------------
@@ -456,44 +457,44 @@ def quoted_puts(p: Position) -> None:
 # -----------------------------------------------------------------------------
 def tab_scenario(p: Position) -> dict:
     N = p.shares
-    st.markdown("### Et si le marché bouge avant l'échéance ?")
-    st.write("Le graphique de l'onglet Décision n'est vrai qu'à l'échéance. Avant, le put vaut plus "
-             "que son gain immédiat : sa valeur dépend du cours, de la volatilité et du temps restant. "
-             "Choisir un choc et comparer la position sans et avec put.")
+    st.markdown("### What if the market moves before expiry?")
+    st.write("The chart in the Decision tab is only true at expiry. Before that, the put is worth more "
+             "than its immediate payoff: its value depends on the price, the volatility and the time "
+             "left. Choose a shock and compare the position without and with the put.")
     a, b, c = st.columns(3)
     with a:
-        spot_pct = st.slider("Variation du cours (%)", -50, 50, -20, 1, key="shock_spot")
+        spot_pct = st.slider("Change in share price (%)", -50, 50, -20, 1, key="shock_spot")
     with b:
-        vol_pp = st.slider("Variation de la volatilité (points de %)", -20, 40, 10, 1, key="shock_vol",
-                           help="En cas de krach, la volatilité monte généralement.")
+        vol_pp = st.slider("Change in volatility (percentage points)", -20, 40, 10, 1, key="shock_vol",
+                           help="In a crash, volatility usually rises.")
     with c:
-        elapsed = st.slider("Jours écoulés", 0, p.days, min(30, p.days), 1, key=f"shock_days_{p.days}")
+        elapsed = st.slider("Days elapsed", 0, p.days, min(30, p.days), 1, key=f"shock_days_{p.days}")
 
     S1 = p.S0 * (1 + spot_pct / 100.0)
     sigma1 = max(1e-4, p.sigma + vol_pp / 100.0)
     T1 = (p.days - elapsed) / 365.0
     if p.sigma + vol_pp / 100.0 <= 0:
-        st.warning("Ce choc donnerait une volatilité négative ou nulle, ce qui n'a pas de sens : "
-                   "elle est ramenée à 0,01 %.")
+        st.warning("This shock would give a zero or negative volatility, which is meaningless: "
+                   "it is set to 0.01% instead.")
     put1 = black_scholes(S1, p.K, T1, p.r, sigma1, "Put", p.q).price
     unhedged = N * (S1 - p.S0)
     hedged = N * (S1 - p.S0 + put1 - p.premium)
 
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Sans put (base)", signed(unhedged))
-    m2.metric("Avec put (alternative)", signed(hedged))
-    m3.metric("Apport de la protection", signed(hedged - unhedged))
-    m4.metric("Valeur du put / action", f"{put1:,.4f}", delta=f"{put1 - p.premium:+,.4f} vs prime payée")
+    m1.metric("Without put (baseline)", signed(unhedged))
+    m2.metric("With put (alternative)", signed(hedged))
+    m3.metric("Gain from the protection", signed(hedged - unhedged))
+    m4.metric("Put value / share", f"{put1:,.4f}", delta=f"{put1 - p.premium:+,.4f} vs premium paid")
 
     left, right = st.columns([0.8, 1.2])
     with left:
         fig = go.Figure(go.Bar(
-            x=["Sans put", "Avec put"], y=[unhedged, hedged],
+            x=["Without put", "With put"], y=[unhedged, hedged],
             marker_color=[PURPLE, TEAL], text=[signed(unhedged), signed(hedged)], textposition="outside",
         ))
         fig.add_hline(y=0, line=dict(color=MUTED, width=1))
-        fig.update_yaxes(title="Gain ou perte de la position")
-        show_chart(beautify(fig, "Scénario choisi", 400))
+        fig.update_yaxes(title="Profit or loss on the position")
+        show_chart(beautify(fig, "Chosen scenario", 400))
     with right:
         shocks = np.linspace(-50, 50, 101)
         spots = p.S0 * (1 + shocks / 100.0)
@@ -502,30 +503,30 @@ def tab_scenario(p: Position) -> dict:
         ])
         at_expiry = pnl_at_expiry(p.S0, p.K, p.premium, spots)[1]
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=shocks, y=N * (spots - p.S0), name="Sans put",
+        fig.add_trace(go.Scatter(x=shocks, y=N * (spots - p.S0), name="Without put",
                                  line=dict(color=PURPLE, width=2.2, dash="dot")))
         fig.add_trace(go.Scatter(x=shocks, y=N * (spots - p.S0 + before - p.premium),
-                                 name=f"Avec put, après {elapsed} jours", line=dict(color=TEAL, width=3)))
-        fig.add_trace(go.Scatter(x=shocks, y=N * at_expiry, name="Avec put, à l'échéance",
+                                 name=f"With put, after {elapsed} days", line=dict(color=TEAL, width=3)))
+        fig.add_trace(go.Scatter(x=shocks, y=N * at_expiry, name="With put, at expiry",
                                  line=dict(color=AMBER, width=1.8, dash="dash")))
-        fig.add_trace(go.Scatter(x=[spot_pct], y=[hedged], mode="markers", name="Scénario choisi",
+        fig.add_trace(go.Scatter(x=[spot_pct], y=[hedged], mode="markers", name="Chosen scenario",
                                  marker=dict(size=13, color="#F8FAFC", line=dict(color="#101B31", width=2))))
         fig.add_hline(y=0, line=dict(color=MUTED, width=1))
-        fig.update_xaxes(title="Variation du cours (%)")
-        fig.update_yaxes(title="Gain ou perte de la position")
-        show_chart(beautify(fig, "Tous les chocs de cours, à volatilité et date du scénario", 400))
+        fig.update_xaxes(title="Change in share price (%)")
+        fig.update_yaxes(title="Profit or loss on the position")
+        show_chart(beautify(fig, "Every price shock, at the scenario's volatility and date", 400))
 
     if hedged > unhedged:
-        verdict = (f"Dans ce scénario le put réduit la perte de <b>{money(hedged - unhedged)}</b> : "
-                   f"{signed(hedged)} au lieu de {signed(unhedged)}.")
+        verdict = (f"In this scenario the put improves the result by <b>{money(hedged - unhedged)}</b>: "
+                   f"{signed(hedged)} instead of {signed(unhedged)}.")
     else:
-        verdict = (f"Dans ce scénario le put coûte <b>{money(unhedged - hedged)}</b> de plus qu'il ne rapporte : "
-                   f"{signed(hedged)} au lieu de {signed(unhedged)}. C'est le prix de l'assurance quand le "
-                   "sinistre n'arrive pas.")
-    reading(f"<b>Lecture.</b> {verdict} Tous ces chiffres recalculent le put par la formule complète "
-            "(« repricing »), avec le nouveau cours, la nouvelle volatilité et le temps restant.")
+        verdict = (f"In this scenario the put costs <b>{money(unhedged - hedged)}</b> more than it pays back: "
+                   f"{signed(hedged)} instead of {signed(unhedged)}. That is the price of insurance when "
+                   "the accident does not happen.")
+    reading(f"<b>In plain words.</b> {verdict} All these figures recompute the put with the full formula "
+            "(“repricing”), using the new price, the new volatility and the time left.")
     if T1 == 0:
-        st.info("Tous les jours sont écoulés : le put vaut exactement son gain à l'échéance.")
+        st.info("All days have elapsed: the put is worth exactly its payoff at expiry.")
     return {"spot_pct": spot_pct, "vol_pp": (sigma1 - p.sigma) * 100.0, "elapsed": elapsed,
             "S1": S1, "sigma1": sigma1, "T1": T1, "put1": put1}
 
@@ -536,22 +537,22 @@ def tab_scenario(p: Position) -> dict:
 def tab_taylor(p: Position, scenario: dict) -> None:
     N = p.shares
     g = p.greeks
-    st.markdown("### Peut-on se fier au raccourci des sensibilités ?")
-    st.write("Les courtiers affichent le Delta et le Gamma d'un put. Ils permettent d'estimer sans "
-             "recalcul comment le put réagit à un mouvement du cours : c'est un développement de Taylor "
-             "de la valeur du put autour du cours actuel.")
-    st.latex(r"P(S_0+\Delta S)-P(S_0)\;\approx\;\underbrace{\Delta\cdot\Delta S}_{\text{ordre 1}}"
-             r"\;+\;\underbrace{\tfrac12\,\Gamma\cdot(\Delta S)^2}_{\text{ordre 2}}"
+    st.markdown("### Can the sensitivities shortcut be trusted?")
+    st.write("Brokers display a put's Delta and Gamma. They let you estimate, without recomputing "
+             "anything, how the put reacts to a move in the share price: this is a Taylor expansion "
+             "of the put's value around the current price.")
+    st.latex(r"P(S_0+\Delta S)-P(S_0)\;\approx\;\underbrace{\Delta\cdot\Delta S}_{\text{1st order}}"
+             r"\;+\;\underbrace{\tfrac12\,\Gamma\cdot(\Delta S)^2}_{\text{2nd order}}"
              r"\qquad \Delta=\frac{\partial P}{\partial S},\quad \Gamma=\frac{\partial^2 P}{\partial S^2}")
 
     k1, k2, k3 = st.columns(3)
-    k1.metric("Delta du put", f"{g['Delta']:+.4f}", help="Variation du put pour +1 de cours.")
-    k2.metric("Gamma du put", f"{g['Gamma']:.5f}", help="Variation du Delta pour +1 de cours.")
+    k1.metric("Put Delta", f"{g['Delta']:+.4f}", help="Change in the put for +1 in the share price.")
+    k2.metric("Put Gamma", f"{g['Gamma']:.5f}", help="Change in Delta for +1 in the share price.")
     with k3:
         tolerance_pct = st.number_input(
-            "Erreur tolérée (% de la valeur de la position)", min_value=0.01, max_value=10.0,
+            "Tolerated error (% of the position's value)", min_value=0.01, max_value=10.0,
             value=0.50, step=0.05, key="tolerance",
-            help="Au-delà de cette erreur, l'approximation n'est plus jugée acceptable.")
+            help="Beyond this error the approximation is no longer considered acceptable.")
     tolerance = tolerance_pct / 100.0 * p.value
 
     shocks = np.arange(-50.0, 50.5, 0.5)
@@ -565,43 +566,43 @@ def tab_taylor(p: Position, scenario: dict) -> None:
     left, right = st.columns(2)
     with left:
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=shocks, y=exact, name="Recalcul complet",
+        fig.add_trace(go.Scatter(x=shocks, y=exact, name="Full repricing",
                                  line=dict(color="#F8FAFC", width=3)))
-        fig.add_trace(go.Scatter(x=shocks, y=order1, name="Delta seul (ordre 1)",
+        fig.add_trace(go.Scatter(x=shocks, y=order1, name="Delta only (1st order)",
                                  line=dict(color=RED, width=2.2, dash="dot")))
-        fig.add_trace(go.Scatter(x=shocks, y=order2, name="Delta + Gamma (ordre 2)",
+        fig.add_trace(go.Scatter(x=shocks, y=order2, name="Delta + Gamma (2nd order)",
                                  line=dict(color=TEAL, width=2.2, dash="dash")))
-        fig.update_xaxes(title="Variation du cours (%)")
-        fig.update_yaxes(title="Variation de la valeur du put / action")
-        show_chart(beautify(fig, "Variation du put : trois façons de la calculer", 400))
+        fig.update_xaxes(title="Change in share price (%)")
+        fig.update_yaxes(title="Change in put value / share")
+        show_chart(beautify(fig, "Change in the put: three ways to compute it", 400))
     with right:
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=shocks, y=(order1 - exact) * N, name="Erreur Delta seul",
+        fig.add_trace(go.Scatter(x=shocks, y=(order1 - exact) * N, name="Error, Delta only",
                                  line=dict(color=RED, width=2.4)))
-        fig.add_trace(go.Scatter(x=shocks, y=(order2 - exact) * N, name="Erreur Delta + Gamma",
+        fig.add_trace(go.Scatter(x=shocks, y=(order2 - exact) * N, name="Error, Delta + Gamma",
                                  line=dict(color=TEAL, width=2.4)))
         fig.add_hrect(y0=-tolerance, y1=tolerance, fillcolor="rgba(251,191,36,0.10)", line_width=0,
-                      annotation_text="Zone tolérée", annotation_position="top left")
-        fig.update_xaxes(title="Variation du cours (%)")
-        fig.update_yaxes(title="Erreur sur la position (approximation − recalcul)")
-        show_chart(beautify(fig, "Erreur d'approximation sur toute la position", 400))
+                      annotation_text="Tolerated zone", annotation_position="top left")
+        fig.update_xaxes(title="Change in share price (%)")
+        fig.update_yaxes(title="Error on the position (approximation − repricing)")
+        show_chart(beautify(fig, "Approximation error on the whole position", 400))
 
     low1, high1 = tolerance_range(shocks, (order1 - exact) * N, tolerance)
     low2, high2 = tolerance_range(shocks, (order2 - exact) * N, tolerance)
     r1, r2 = st.columns(2)
-    r1.metric("Delta seul : fiable entre", f"{low1:+.1f} % et {high1:+.1f} %")
-    r2.metric("Delta + Gamma : fiable entre", f"{low2:+.1f} % et {high2:+.1f} %")
+    r1.metric("Delta only: reliable from", f"{low1:+.1f}% to {high1:+.1f}%")
+    r2.metric("Delta + Gamma: reliable from", f"{low2:+.1f}% to {high2:+.1f}%")
     reading(
-        f"<b>Lecture.</b> Avec une tolérance de {money(tolerance)}, le Delta seul suffit pour des mouvements "
-        f"de {low1:+.1f} % à {high1:+.1f} % ; ajouter le Gamma étend la zone à {low2:+.1f} % … {high2:+.1f} %. "
-        "Le Delta seul suppose que le put protège toujours dans la même proportion. En réalité, plus le cours "
-        "baisse, plus le put protège (son Delta se rapproche de −1) : l'approximation linéaire "
-        "<b>sous-estime la protection dans un krach</b>, exactement quand elle compte. Pour les petits "
-        "mouvements quotidiens le raccourci suffit ; pour décider d'une couverture contre une forte baisse, "
-        "il faut le recalcul complet (onglet Scénario)."
+        f"<b>In plain words.</b> With a tolerance of {money(tolerance)}, Delta alone is enough for moves "
+        f"from {low1:+.1f}% to {high1:+.1f}%; adding Gamma widens the range to {low2:+.1f}% … {high2:+.1f}%. "
+        "Delta alone assumes the put always protects in the same proportion. In reality, the further the "
+        "price falls, the more the put protects (its Delta moves towards −1): the linear approximation "
+        "<b>underestimates the protection in a crash</b>, exactly when it matters. For small day-to-day "
+        "moves the shortcut is enough; to decide on a hedge against a large fall, full repricing is "
+        "needed (Scenario tab)."
     )
 
-    st.markdown("#### Décomposition du scénario choisi")
+    st.markdown("#### Breakdown of the chosen scenario")
     dS_s = scenario["S1"] - p.S0
     terms = taylor_terms(g, dS_s, scenario["vol_pp"], scenario["elapsed"])
     exact_s = scenario["put1"] - p.model_price
@@ -610,17 +611,17 @@ def tab_taylor(p: Position, scenario: dict) -> None:
         ("Delta · ΔS", f"{g['Delta']:+.4f} × {dS_s:+,.2f}", terms["Delta"]),
         ("½ · Gamma · ΔS²", f"0.5 × {g['Gamma']:.5f} × {dS_s:,.2f}²", terms["Gamma"]),
         ("Vega · Δσ", f"{g['Vega']:.4f} × {scenario['vol_pp']:+.1f} pt", terms["Vega"]),
-        ("Theta · jours", f"{g['Theta']:+.4f} × {scenario['elapsed']} j", terms["Theta"]),
-        ("Somme des termes (Taylor)", "", total),
-        ("Recalcul complet", "P(scénario) − P(aujourd'hui)", exact_s),
-        ("Erreur de l'approximation", "", total - exact_s),
+        ("Theta · days", f"{g['Theta']:+.4f} × {scenario['elapsed']} d", terms["Theta"]),
+        ("Sum of the terms (Taylor)", "", total),
+        ("Full repricing", "P(scenario) − P(today)", exact_s),
+        ("Approximation error", "", total - exact_s),
     ]
-    table = pd.DataFrame(rows, columns=["Terme", "Calcul", "Par action"])
-    table["Pour la position"] = table["Par action"] * N
-    show_table(table.style.format({"Par action": "{:+,.4f}", "Pour la position": "{:+,.2f}"}))
-    st.caption(f"Scénario de l'onglet précédent : cours {scenario['spot_pct']:+d} %, volatilité "
-               f"{scenario['vol_pp']:+.1f} pt, {scenario['elapsed']} jours écoulés. Vega et Theta ajoutent "
-               "les effets de la volatilité et du temps. Les termes croisés sont ignorés, d'où l'erreur.")
+    table = pd.DataFrame(rows, columns=["Term", "Calculation", "Per share"])
+    table["For the position"] = table["Per share"] * N
+    show_table(table.style.format({"Per share": "{:+,.4f}", "For the position": "{:+,.2f}"}))
+    st.caption(f"Scenario from the previous tab: price {scenario['spot_pct']:+d}%, volatility "
+               f"{scenario['vol_pp']:+.1f} pt, {scenario['elapsed']} days elapsed. Vega and Theta add "
+               "the effects of volatility and time. Cross terms are ignored, hence the error.")
 
 
 # -----------------------------------------------------------------------------
@@ -628,41 +629,41 @@ def tab_taylor(p: Position, scenario: dict) -> None:
 # -----------------------------------------------------------------------------
 def tab_example(p: Position, data: pd.DataFrame, returns: pd.Series,
                 hist_sigma: float, sigma_is_hist: bool) -> None:
-    st.markdown("### Un exemple complet, des données au résultat")
+    st.markdown("### One complete example, from the data to the result")
     st.markdown(TAGS, unsafe_allow_html=True)
 
-    st.markdown("#### 1. Les variables")
-    sigma_nature = "Calculé (étape 2)" if sigma_is_hist else "Hypothèse (saisie)"
+    st.markdown("#### 1. The variables")
+    sigma_nature = "Calculated (step 2)" if sigma_is_hist else "Assumption (entered)"
     variables = pd.DataFrame([
-        ("S", "Cours de l'action (dernière clôture)", "devise / action", f"{p.S0:,.2f}", "Observé"),
-        ("K", "Strike du put", "devise / action", f"{p.K:,.2f}", "Hypothèse (choix)"),
-        ("T", "Durée jusqu'à l'échéance", "années (jours / 365)", f"{p.days} / 365 = {p.T:.4f}", "Hypothèse (choix)"),
-        ("σ", "Volatilité annuelle", "décimal / an", f"{p.sigma:.4f}", sigma_nature),
-        ("r", "Taux sans risque", "décimal / an", f"{p.r:.4f}", "Hypothèse (défaut : bon du Trésor US)"),
-        ("q", "Rendement du dividende", "décimal / an", f"{p.q:.4f}", "Hypothèse"),
-        ("N", "Nombre d'actions détenues", "actions", f"{p.shares:,}", "Hypothèse (choix)"),
-    ], columns=["Symbole", "Signification", "Unité", "Valeur", "Nature"])
+        ("S", "Share price (last close)", "currency / share", f"{p.S0:,.2f}", "Observed"),
+        ("K", "Strike of the put", "currency / share", f"{p.K:,.2f}", "Assumption (choice)"),
+        ("T", "Time to expiry", "years (days / 365)", f"{p.days} / 365 = {p.T:.4f}", "Assumption (choice)"),
+        ("σ", "Annual volatility", "decimal / year", f"{p.sigma:.4f}", sigma_nature),
+        ("r", "Risk-free rate", "decimal / year", f"{p.r:.4f}", "Assumption (default: US Treasury bill)"),
+        ("q", "Dividend yield", "decimal / year", f"{p.q:.4f}", "Assumption"),
+        ("N", "Number of shares held", "shares", f"{p.shares:,}", "Assumption (choice)"),
+    ], columns=["Symbol", "Meaning", "Unit", "Value", "Nature"])
     show_table(variables)
 
-    st.markdown("#### 2. Des clôtures observées à la volatilité")
+    st.markdown("#### 2. From observed closes to volatility")
     tail = pd.DataFrame({
-        "Date": data.index[-6:].strftime("%d/%m/%Y"),
-        "Clôture ajustée (observée)": data["Adjusted_Close"].iloc[-6:].to_numpy(),
-        "Rendement log (calculé)": returns.reindex(data.index[-6:]).to_numpy(),
+        "Date": data.index[-6:].strftime(DATE),
+        "Adjusted close (observed)": data["Adjusted_Close"].iloc[-6:].to_numpy(),
+        "Log return (calculated)": returns.reindex(data.index[-6:]).to_numpy(),
     })
-    show_table(tail.style.format({"Clôture ajustée (observée)": "{:,.4f}",
-                                  "Rendement log (calculé)": "{:+.6f}"}, na_rep="—"))
+    show_table(tail.style.format({"Adjusted close (observed)": "{:,.4f}",
+                                  "Log return (calculated)": "{:+.6f}"}, na_rep="—"))
     p_t, p_prev = float(data["Adjusted_Close"].iloc[-1]), float(data["Adjusted_Close"].iloc[-2])
     daily = float(returns.std(ddof=1))
     st.latex(rf"r_t=\ln\!\left(\frac{{P_t}}{{P_{{t-1}}}}\right)"
              rf"=\ln\!\left(\frac{{{p_t:.4f}}}{{{p_prev:.4f}}}\right)={math.log(p_t / p_prev):+.6f}")
     st.latex(rf"\hat\sigma=s\cdot\sqrt{{{TRADING_DAYS}}}={daily:.6f}\times{math.sqrt(TRADING_DAYS):.4f}"
-             rf"={hist_sigma:.4f}\quad(\text{{écart-type de }}{len(returns)}\text{{ rendements}})")
+             rf"={hist_sigma:.4f}\quad(\text{{standard deviation of }}{len(returns)}\text{{ returns}})")
     if not sigma_is_hist:
-        st.caption(f"La volatilité historique vaut {hist_sigma:.2%}, mais une volatilité personnalisée "
-                   f"de {p.sigma:.2%} est utilisée dans la suite.")
+        st.caption(f"Historical volatility is {hist_sigma:.2%}, but a custom volatility "
+                   f"of {p.sigma:.2%} is used below.")
 
-    st.markdown("#### 3. Le prix du put (Black–Scholes–Merton)")
+    st.markdown("#### 3. The price of the put (Black–Scholes–Merton)")
     log_moneyness = math.log(p.S0 / p.K)
     drift = (p.r - p.q + 0.5 * p.sigma**2) * p.T
     vol_root = p.sigma * math.sqrt(p.T)
@@ -676,23 +677,25 @@ def tab_example(p: Position, data: pd.DataFrame, returns: pd.Series,
     st.latex(rf"P=Ke^{{-rT}}N(-d_2)-Se^{{-qT}}N(-d_1)"
              rf"={disc_k:.4f}\times{norm.cdf(-d2):.5f}-{disc_s:.4f}\times{norm.cdf(-d1):.5f}"
              rf"={p.model_price:.4f}")
-    st.caption("N est la fonction de répartition de la loi normale centrée réduite. "
-               "N(−d₂) est la probabilité, dans le modèle (dite risque-neutre), que le put finisse exercé.")
+    st.caption("N is the cumulative distribution function of the standard normal distribution. "
+               "N(−d₂) is the probability, within the model (the “risk-neutral” one), that the put "
+               "ends up exercised.")
 
-    st.markdown("#### 4. Du prix à la décision")
+    st.markdown("#### 4. From the price to the decision")
     summary = hedge_summary(p.S0, p.K, p.premium, p.T)
     if not p.premium_is_model:
-        st.caption(f"La prime saisie ({p.premium:,.4f}) remplace le prix du modèle ({p.model_price:,.4f}).")
-    st.latex(rf"\text{{Coût}}=N\cdot p={p.shares}\times{p.premium:.4f}={p.shares * p.premium:,.2f}")
-    st.latex(rf"\text{{Perte maximale}}=N\,(S-K+p)={p.shares}\times({p.S0:.2f}-{p.K:.2f}+{p.premium:.4f})"
+        st.caption(f"The entered premium ({p.premium:,.4f}) replaces the model price ({p.model_price:,.4f}).")
+    st.latex(rf"\text{{Cost}}=N\cdot p={p.shares}\times{p.premium:.4f}={p.shares * p.premium:,.2f}")
+    st.latex(rf"\text{{Maximum loss}}=N\,(S-K+p)={p.shares}\times({p.S0:.2f}-{p.K:.2f}+{p.premium:.4f})"
              rf"={p.shares * summary['max_loss']:,.2f}")
-    st.latex(rf"\text{{Seuil de rentabilité du put}}=K-p={p.K:.2f}-{p.premium:.4f}"
+    st.latex(rf"\text{{Put pays off below}}=K-p={p.K:.2f}-{p.premium:.4f}"
              rf"={summary['payoff_threshold']:,.2f}")
     reading(
-        f"<b>Ce que cela veut dire.</b> Protéger {p.shares:,} actions {p.ticker} pendant {p.days} jours coûte "
-        f"{money(p.shares * p.premium)}. La perte est alors plafonnée à {money(p.shares * summary['max_loss'])} "
-        f"({summary['max_loss'] / p.S0:.1%} de la position) au lieu de pouvoir atteindre toute sa valeur, et la protection ne "
-        f"« rembourse » sa prime que si le cours passe sous {money(summary['payoff_threshold'])}."
+        f"<b>What this means.</b> Protecting {p.shares:,} {p.ticker} shares for {p.days} days costs "
+        f"{money(p.shares * p.premium)}. The loss is then capped at {money(p.shares * summary['max_loss'])} "
+        f"({summary['max_loss'] / p.S0:.1%} of the position) instead of possibly reaching its whole value, "
+        f"and the protection only earns back its premium if the price falls below "
+        f"{money(summary['payoff_threshold'])}."
     )
 
 
@@ -701,55 +704,55 @@ def tab_example(p: Position, data: pd.DataFrame, returns: pd.Series,
 # -----------------------------------------------------------------------------
 def tab_data(p: Position, period: str, data: pd.DataFrame, returns: pd.Series, report: dict[str, int],
              provenance: str, fetched_at: str, is_fallback: bool) -> None:
-    st.markdown("### Données utilisées et traçabilité")
+    st.markdown("### Data used and traceability")
     st.markdown(TAGS, unsafe_allow_html=True)
     left, right = st.columns(2)
     with left:
         st.markdown("#### Source")
         show_table(pd.DataFrame([
-            ("Fournisseur", provenance),
-            ("Lien", f"https://finance.yahoo.com/quote/{p.ticker}/history"),
-            ("Période observée", f"{data.index[0]:%d/%m/%Y} → {data.index[-1]:%d/%m/%Y}"),
-            ("Date de récupération", fetched_at),
-            ("Fréquence", "journalière (jours de bourse)"),
-            ("Champs utilisés", "Close (cours actuel), Adj Close (rendements)"),
-            ("Unité", "devise de cotation du titre, par action"),
-        ], columns=["Élément", "Valeur"]))
+            ("Provider", provenance),
+            ("Link", f"https://finance.yahoo.com/quote/{p.ticker}/history"),
+            ("Observation period", f"{data.index[0]:{DATE}} → {data.index[-1]:{DATE}}"),
+            ("Retrieval date", fetched_at),
+            ("Frequency", "daily (trading days)"),
+            ("Fields used", "Close (current price), Adj Close (returns)"),
+            ("Unit", "the share's quote currency, per share"),
+        ], columns=["Item", "Value"]))
     with right:
-        st.markdown("#### Nettoyage")
-        show_table(pd.DataFrame(list(report.items()), columns=["Étape", "Lignes"]))
-        st.caption("Les rendements sont calculés sur la clôture ajustée (dividendes et divisions "
-                   "d'actions corrigés par Yahoo), sinon un détachement de dividende ressemblerait "
-                   "à une baisse. Le premier jour n'a pas de rendement.")
+        st.markdown("#### Cleaning")
+        show_table(pd.DataFrame(list(report.items()), columns=["Step", "Rows"]))
+        st.caption("Returns are computed on the adjusted close (dividends and stock splits corrected "
+                   "by Yahoo); otherwise a dividend payment would look like a fall in price. "
+                   "The first day has no return.")
     if is_fallback:
-        st.warning("Fichier de secours : seules les clôtures ajustées sont disponibles, et elles "
-                   "servent aussi de cours actuel. Les chiffres ne sont pas à jour.")
+        st.warning("Saved file: only adjusted closes are available, and they also serve as the "
+                   "current price. The figures are not up to date.")
 
-    fig = go.Figure(go.Scatter(x=data.index, y=data["Adjusted_Close"], name="Clôture ajustée",
+    fig = go.Figure(go.Scatter(x=data.index, y=data["Adjusted_Close"], name="Adjusted close",
                                line=dict(color=TEAL, width=2.4), fill="tozeroy",
                                fillcolor="rgba(45,212,191,0.06)"))
-    fig.update_yaxes(title="Clôture ajustée (devise / action)")
-    show_chart(beautify(fig, f"{p.ticker} · clôtures ajustées observées", 360))
+    fig.update_yaxes(title="Adjusted close (currency / share)")
+    show_chart(beautify(fig, f"{p.ticker} · observed adjusted closes", 360))
 
     rolling = returns.rolling(30).std(ddof=1) * math.sqrt(TRADING_DAYS) * 100
-    fig = go.Figure(go.Scatter(x=rolling.index, y=rolling, name="Volatilité sur 30 jours",
+    fig = go.Figure(go.Scatter(x=rolling.index, y=rolling, name="30-day volatility",
                                line=dict(color=AMBER, width=2.4)))
     fig.add_hline(y=p.sigma * 100, line=dict(color=TEAL, dash="dot"),
-                  annotation_text="Volatilité utilisée par l'outil")
-    fig.update_yaxes(title="Volatilité annualisée (%)")
-    show_chart(beautify(fig, "Volatilité glissante sur 30 jours (calculée)", 320))
-    st.caption("La volatilité n'est pas constante dans le temps, alors que le modèle la suppose "
-               "constante : c'est sa principale limite (onglet Validation & limites).")
+                  annotation_text="Volatility used by the tool")
+    fig.update_yaxes(title="Annualised volatility (%)")
+    show_chart(beautify(fig, "Rolling 30-day volatility (calculated)", 320))
+    st.caption("Volatility is not constant over time, whereas the model assumes it is: "
+               "this is its main limit (Validation & limits tab).")
 
     export = data.copy()
     export["Log_Return"] = returns.reindex(export.index)
     export.insert(0, "Ticker", p.ticker)
     export.insert(1, "Source", provenance)
     export.insert(2, "Retrieved", fetched_at)
-    st.download_button("↓ Télécharger les données et les rendements (CSV)",
+    st.download_button("↓ Download the data and returns (CSV)",
                        export.reset_index().to_csv(index=False).encode("utf-8-sig"),
                        file_name=f"optionlab_{p.ticker}_{data.index[-1]:%Y%m%d}.csv", mime="text/csv")
-    st.caption(f"Fenêtre choisie : {PERIODS[period]}. Ce fichier permet de refaire tous les calculs à la main.")
+    st.caption(f"Chosen window: {PERIODS[period]}. This file lets you redo every calculation by hand.")
 
 
 # -----------------------------------------------------------------------------
@@ -760,123 +763,123 @@ def extreme_cases(p: Position) -> pd.DataFrame:
     forward_gap = p.K * math.exp(-p.r * p.T) - p.S0 * math.exp(-p.q * p.T)
     deep_itm = 5 * p.S0
     cases = [
-        ("Cas normal : le put choisi, positif et inférieur au strike actualisé",
+        ("Normal case: the chosen put, positive and below the discounted strike",
          None, lambda: black_scholes(p.S0, p.K, p.T, p.r, p.sigma, "Put", p.q).price),
-        ("Échéance aujourd'hui (T = 0) : gain immédiat max(K − S, 0)",
+        ("Expiry today (T = 0): immediate payoff max(K − S, 0)",
          max(p.K - p.S0, 0.0), lambda: black_scholes(p.S0, p.K, 0.0, p.r, p.sigma, "Put", p.q).price),
-        ("Strike à 20 % du cours : put sans valeur",
+        ("Strike at 20% of the price: worthless put",
          0.0, lambda: black_scholes(p.S0, 0.2 * p.S0, p.T, p.r, p.sigma, "Put", p.q).price),
-        ("Strike à 5 fois le cours : K·e^(−rT) − S·e^(−qT)",
+        ("Strike at 5 times the price: K·e^(−rT) − S·e^(−qT)",
          deep_itm * math.exp(-p.r * p.T) - p.S0 * math.exp(-p.q * p.T),
          lambda: black_scholes(p.S0, deep_itm, p.T, p.r, p.sigma, "Put", p.q).price),
-        ("Volatilité de 0,01 % : max(K·e^(−rT) − S·e^(−qT), 0)",
+        ("Volatility of 0.01%: max(K·e^(−rT) − S·e^(−qT), 0)",
          max(forward_gap, 0.0), lambda: black_scholes(p.S0, p.K, p.T, p.r, 1e-4, "Put", p.q).price),
-        ("Entrée invalide : volatilité = 0", "refus",
+        ("Invalid input: volatility = 0", "reject",
          lambda: black_scholes(p.S0, p.K, p.T, p.r, 0.0, "Put", p.q).price),
-        ("Entrée invalide : strike négatif", "refus",
+        ("Invalid input: negative strike", "reject",
          lambda: black_scholes(p.S0, -10.0, p.T, p.r, p.sigma, "Put", p.q).price),
     ]
     rows = []
     for name, expected, run in cases:
         try:
             got = run()
-            if expected == "refus":
-                rows.append((name, "Message d'erreur", f"{got:,.4f}", "À vérifier"))
+            if expected == "reject":
+                rows.append((name, "Error message", f"{got:,.4f}", "Check"))
             elif expected is None:
                 ok = 0 < got < p.K * math.exp(-p.r * p.T)
-                rows.append((name, f"entre 0 et {p.K * math.exp(-p.r * p.T):,.4f}", f"{got:,.4f}",
-                             "OK" if ok else "À vérifier"))
+                rows.append((name, f"between 0 and {p.K * math.exp(-p.r * p.T):,.4f}", f"{got:,.4f}",
+                             "OK" if ok else "Check"))
             else:
                 ok = abs(got - expected) <= 1e-3 * max(1.0, abs(expected))
-                rows.append((name, f"{expected:,.4f}", f"{got:,.4f}", "OK" if ok else "À vérifier"))
+                rows.append((name, f"{expected:,.4f}", f"{got:,.4f}", "OK" if ok else "Check"))
         except ValueError as exc:
-            rows.append((name, "Message d'erreur" if expected == "refus" else str(expected),
-                         f"Refusé : {exc}", "OK" if expected == "refus" else "À vérifier"))
-    return pd.DataFrame(rows, columns=["Test", "Attendu", "Obtenu", "Verdict"])
+            rows.append((name, "Error message" if expected == "reject" else str(expected),
+                         f"Rejected: {exc}", "OK" if expected == "reject" else "Check"))
+    return pd.DataFrame(rows, columns=["Test", "Expected", "Obtained", "Verdict"])
 
 
 def tab_validation(p: Position, hist_sigma: float, provenance: str, fetched_at: str,
                    data: pd.DataFrame, returns: pd.Series) -> None:
-    st.markdown("### Les résultats sont-ils justes, et jusqu'où s'y fier ?")
+    st.markdown("### Are the results right, and how far can they be trusted?")
 
-    st.markdown("#### 1. Valeur de référence publiée")
+    st.markdown("#### 1. Published reference value")
     hull_call = black_scholes(42, 40, 0.5, 0.10, 0.20, "Call").price
     hull_put = black_scholes(42, 40, 0.5, 0.10, 0.20, "Put").price
     show_table(pd.DataFrame([
-        ("Call européen", 4.76, hull_call, abs(hull_call - 4.76)),
-        ("Put européen", 0.81, hull_put, abs(hull_put - 0.81)),
-    ], columns=["Option", "Valeur publiée", "Valeur OptionLab", "Écart"]).style.format(
-        {"Valeur publiée": "{:.2f}", "Valeur OptionLab": "{:.4f}", "Écart": "{:.4f}"}))
-    st.caption("Exemple de J. Hull, « Options, Futures, and Other Derivatives », chapitre "
-               "Black–Scholes–Merton : S = 42, K = 40, r = 10 %, σ = 20 %, T = 0,5 an. "
-               "Les écarts viennent de l'arrondi à deux décimales du manuel.")
+        ("European call", 4.76, hull_call, abs(hull_call - 4.76)),
+        ("European put", 0.81, hull_put, abs(hull_put - 0.81)),
+    ], columns=["Option", "Published value", "OptionLab value", "Gap"]).style.format(
+        {"Published value": "{:.2f}", "OptionLab value": "{:.4f}", "Gap": "{:.4f}"}))
+    st.caption("Example from J. Hull, “Options, Futures, and Other Derivatives”, Black–Scholes–Merton "
+               "chapter: S = 42, K = 40, r = 10%, σ = 20%, T = 0.5 year. "
+               "The gaps come from the textbook rounding to two decimals.")
 
-    st.markdown("#### 2. Seconde méthode indépendante sur le put choisi")
+    st.markdown("#### 2. A second, independent method on the chosen put")
     try:
         tree_eu = binomial_price(p.S0, p.K, p.T, p.r, p.sigma, "Put", p.q, steps=500)
         tree_am = binomial_price(p.S0, p.K, p.T, p.r, p.sigma, "Put", p.q, steps=500, american=True)
     except ValueError as exc:
         tree_eu = tree_am = None
-        st.info(f"Arbre binomial indisponible pour ces paramètres : {exc}")
+        st.info(f"Binomial tree unavailable for these inputs: {exc}")
     if tree_eu is not None:
         b1, b2, b3 = st.columns(3)
-        b1.metric("Formule Black–Scholes", f"{p.model_price:,.4f}")
-        b2.metric("Arbre binomial, 500 pas", f"{tree_eu:,.4f}")
-        b3.metric("Écart", f"{tree_eu - p.model_price:+.4f}")
-        st.caption("L'arbre de Cox–Ross–Rubinstein n'utilise ni la loi normale ni la formule fermée : "
-                   "il découpe la durée en 500 pas où le cours monte ou descend. Deux méthodes "
-                   "différentes qui donnent le même prix se confirment l'une l'autre.")
+        b1.metric("Black–Scholes formula", f"{p.model_price:,.4f}")
+        b2.metric("Binomial tree, 500 steps", f"{tree_eu:,.4f}")
+        b3.metric("Gap", f"{tree_eu - p.model_price:+.4f}")
+        st.caption("The Cox–Ross–Rubinstein tree uses neither the normal distribution nor the closed "
+                   "formula: it cuts the time to expiry into 500 steps in which the price goes up or "
+                   "down. Two different methods giving the same price confirm each other.")
 
-    st.markdown("#### 3. Cohérence interne des formules")
+    st.markdown("#### 3. Internal consistency of the formulas")
     rows = []
     for name, (formula, reference) in consistency_checks(p.S0, p.K, p.T, p.r, p.sigma, "Put", p.q).items():
         gap = abs(formula - reference)
         limit = 2e-3 if name.startswith("Gamma") else 2e-5
-        rows.append((name, formula, reference, gap, "OK" if gap <= limit else "À vérifier"))
-    checks = pd.DataFrame(rows, columns=["Test", "Formule", "Référence", "Écart", "Verdict"])
-    show_table(checks.style.format({"Formule": "{:+.6f}", "Référence": "{:+.6f}", "Écart": "{:.2e}"}))
-    st.caption("Ces tests montrent que les sensibilités sont bien les dérivées du prix. Ils réutilisent "
-               "la formule du prix : ils ne remplacent pas les deux vérifications ci-dessus.")
+        rows.append((name, formula, reference, gap, "OK" if gap <= limit else "Check"))
+    checks = pd.DataFrame(rows, columns=["Test", "Formula", "Reference", "Gap", "Verdict"])
+    show_table(checks.style.format({"Formula": "{:+.6f}", "Reference": "{:+.6f}", "Gap": "{:.2e}"}))
+    st.caption("These tests show that the sensitivities really are the derivatives of the price. "
+               "They reuse the price formula, so they do not replace the two checks above.")
 
-    st.markdown("#### 4. Cas extrêmes et entrées invalides")
+    st.markdown("#### 4. Extreme cases and invalid inputs")
     show_table(extreme_cases(p))
-    st.caption("Dans l'interface, les champs sont bornés (strike > 0, échéance de 1 à 1 095 jours, "
-               "volatilité de 1 % à 300 %) : une valeur invalide est refusée avant le calcul.")
+    st.caption("In the interface the fields are bounded (strike > 0, expiry from 1 to 1,095 days, "
+               "volatility from 1% to 300%): an invalid value is refused before any calculation.")
 
-    st.markdown("#### 5. Ce que les hypothèses changent")
+    st.markdown("#### 5. What the assumptions change")
     left, right = st.columns(2)
     with left:
-        st.markdown("**La volatilité est estimée, pas connue.**")
+        st.markdown("**Volatility is estimated, not known.**")
         vols = np.linspace(max(0.02, p.sigma * 0.5), p.sigma * 1.8, 60)
         costs = [black_scholes(p.S0, p.K, p.T, p.r, float(v), "Put", p.q).price * p.shares for v in vols]
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=vols * 100, y=costs, name="Coût selon le modèle",
+        fig.add_trace(go.Scatter(x=vols * 100, y=costs, name="Cost according to the model",
                                  line=dict(color=TEAL, width=3)))
         fig.add_trace(go.Scatter(x=[p.sigma * 100], y=[p.model_price * p.shares], mode="markers",
-                                 name="Volatilité utilisée",
+                                 name="Volatility used",
                                  marker=dict(size=13, color=AMBER, line=dict(color="#101B31", width=2))))
-        fig.update_xaxes(title="Volatilité annuelle supposée (%)")
-        fig.update_yaxes(title="Coût de la protection")
-        show_chart(beautify(fig, "Coût de la protection selon la volatilité", 340))
-        st.caption(f"+1 point de volatilité change le coût d'environ {money(p.greeks['Vega'] * p.shares)} "
-                   f"(Vega). L'historique donne {hist_sigma:.2%} ; le marché peut en anticiper une autre.")
+        fig.update_xaxes(title="Assumed annual volatility (%)")
+        fig.update_yaxes(title="Cost of protection")
+        show_chart(beautify(fig, "Cost of protection depending on volatility", 340))
+        st.caption(f"+1 point of volatility changes the cost by about {money(p.greeks['Vega'] * p.shares)} "
+                   f"(Vega). The history gives {hist_sigma:.2%}; the market may expect a different one.")
     with right:
-        st.markdown("**Le modèle est européen, les options sur actions sont souvent américaines.**")
+        st.markdown("**The model is European; options on shares are often American.**")
         if tree_eu is not None:
             e1, e2 = st.columns(2)
-            e1.metric("Put américain (arbre)", f"{tree_am:,.4f}")
-            e2.metric("Surcoût de l'exercice anticipé", f"{tree_am - tree_eu:+.4f}")
-            st.caption("Un put américain peut être exercé avant l'échéance : il vaut au moins autant "
-                       "que le put européen. L'outil sous-estime donc la prime d'un put coté "
-                       "d'environ ce montant par action.")
+            e1.metric("American put (tree)", f"{tree_am:,.4f}")
+            e2.metric("Extra value of early exercise", f"{tree_am - tree_eu:+.4f}")
+            st.caption("An American put can be exercised before expiry, so it is worth at least as "
+                       "much as the European put. The tool therefore underestimates the premium of "
+                       "a quoted put by about this amount per share.")
         st.markdown(
-            "**Ne pas se fier à l'outil quand :**\n"
-            "- une annonce de résultats ou un événement majeur est attendu avant l'échéance "
-            "(la volatilité passée ne dit rien du saut à venir) ;\n"
-            "- le titre est peu liquide : l'écart entre bid et ask peut dépasser l'écart avec le modèle ;\n"
-            "- un dividende important est versé avant l'échéance (q n'est qu'un taux continu approximatif) ;\n"
-            "- le cours affiché est une clôture, pas un prix en temps réel ;\n"
-            "- les frais de courtage et la fiscalité comptent : ils sont ignorés."
+            "**Do not rely on the tool when:**\n"
+            "- an earnings announcement or a major event is expected before expiry "
+            "(past volatility says nothing about the jump to come);\n"
+            "- the share is illiquid: the gap between bid and ask can exceed the gap with the model;\n"
+            "- a large dividend is paid before expiry (q is only an approximate continuous rate);\n"
+            "- you need a live price: the price shown is a closing price;\n"
+            "- brokerage fees and taxes matter: they are ignored."
         )
 
     report = {
@@ -891,7 +894,7 @@ def tab_validation(p: Position, hist_sigma: float, provenance: str, fetched_at: 
         "binomial_500_steps": {"european": tree_eu, "american": tree_am},
         "hull_reference": {"call": hull_call, "put": hull_put},
     }
-    st.download_button("↓ Exporter les entrées et résultats (JSON)",
+    st.download_button("↓ Export the inputs and results (JSON)",
                        json.dumps(report, indent=2, ensure_ascii=False).encode("utf-8"),
                        file_name=f"optionlab_{p.ticker}.json", mime="application/json")
 
@@ -903,53 +906,53 @@ def main() -> None:
     style_app()
     st.markdown("""
     <div class="hero">
-        <div class="hero-eyebrow">◈ OPTIONLAB · OUTIL D'AIDE À LA DÉCISION</div>
-        <div class="hero-title">Faut-il protéger mes actions avec un <span style="color:#5EEAD4">put</span> ?</div>
-        <p class="hero-sub">Pour un investisseur particulier qui détient des actions et craint une baisse :
-        combien coûte la protection, quelle perte maximale elle garantit, et à partir de quelle baisse
-        elle devient rentable. Outil pédagogique, pas un conseil en investissement.</p>
+        <div class="hero-eyebrow">◈ OPTIONLAB · DECISION TOOL</div>
+        <div class="hero-title">Should I protect my shares with a <span style="color:#5EEAD4">put</span>?</div>
+        <p class="hero-sub">For a retail investor who owns shares and fears a fall in the price:
+        what the protection costs, what maximum loss it guarantees, and how far the price must fall
+        before it pays off. A teaching tool, not investment advice.</p>
     </div>
     """, unsafe_allow_html=True)
 
     # --- 1. Which share?
-    st.sidebar.markdown("### ① L'action détenue")
+    st.sidebar.markdown("### ① The share you hold")
     ticker = st.sidebar.text_input(
-        "Ticker Yahoo Finance", "AAPL", max_chars=24,
-        help="Exemples : AAPL, MSFT, NVDA, MC.PA, NESN.SW.",
+        "Yahoo Finance ticker", "AAPL", max_chars=24,
+        help="Examples: AAPL, MSFT, NVDA, MC.PA, NESN.SW.",
     ).strip().upper()
-    period = st.sidebar.selectbox("Historique pour la volatilité", list(PERIODS), index=1,
+    period = st.sidebar.selectbox("History used for volatility", list(PERIODS), index=1,
                                   format_func=PERIODS.get)
-    if st.sidebar.button("↻ Actualiser les données", width="stretch"):
+    if st.sidebar.button("↻ Refresh the data", width="stretch"):
         fetch_yahoo.clear()
         fetch_risk_free.clear()
         fetch_expiries.clear()
         fetch_puts.clear()
     if not re.fullmatch(r"[A-Z0-9.^=\-]{1,24}", ticker):
-        st.warning("Saisir un ticker Yahoo valide : lettres, chiffres, point ou tiret "
-                   "(exemples : AAPL, MC.PA).")
+        st.warning("Enter a valid Yahoo ticker: letters, digits, dot or hyphen "
+                   "(examples: AAPL, MC.PA).")
         st.stop()
 
     try:
-        with st.spinner(f"Récupération de {ticker} sur Yahoo Finance…"):
+        with st.spinner(f"Fetching {ticker} from Yahoo Finance…"):
             data, report, fetched_at = fetch_yahoo(ticker, period)
         provenance, is_fallback = "Yahoo Finance via yfinance", False
     except Exception as exc:
         try:
             data, report = fallback_csv(ticker)
         except Exception:
-            st.error(f"Impossible de récupérer {ticker} sur Yahoo Finance : {exc}")
-            st.info("Vérifier le ticker ou réessayer dans quelques minutes : Yahoo limite parfois "
-                    "les requêtes. AAPL, MSFT et NVDA disposent d'une sauvegarde locale.")
+            st.error(f"Could not fetch {ticker} from Yahoo Finance: {exc}")
+            st.info("Check the ticker or try again in a few minutes: Yahoo sometimes limits "
+                    "requests. AAPL, MSFT and NVDA have a saved local file.")
             st.stop()
-        provenance, is_fallback = "Yahoo Finance, fichier enregistré optionlab_data.csv", True
+        provenance, is_fallback = "Yahoo Finance, saved file optionlab_data.csv", True
         fetched_at = LOCAL_RETRIEVED
-        st.warning(f"Yahoo Finance est indisponible ({exc}). Utilisation du fichier enregistré pour "
-                   f"{ticker} : les cours s'arrêtent au {data.index[-1]:%d/%m/%Y} et ne sont pas actuels.")
+        st.warning(f"Yahoo Finance is unavailable ({exc}). Using the saved file for {ticker}: "
+                   f"prices stop on {data.index[-1]:{DATE}} and are not current.")
 
     try:
         hist_sigma, returns = historical_volatility(data["Adjusted_Close"])
     except ValueError as exc:
-        st.error(f"Impossible d'estimer la volatilité de {ticker} : {exc}")
+        st.error(f"Could not estimate the volatility of {ticker}: {exc}")
         st.stop()
     S0 = float(data["Close"].iloc[-1])
 
@@ -967,60 +970,61 @@ def main() -> None:
     st.session_state.setdefault("r_pct", risk_free[0] if risk_free else DEFAULT_RATE_PCT)
     st.session_state.setdefault("q_pct", 0.0)
 
-    shares = int(st.sidebar.number_input("Nombre d'actions détenues", min_value=1, max_value=1_000_000,
+    shares = int(st.sidebar.number_input("Number of shares held", min_value=1, max_value=1_000_000,
                                          step=100, key="shares"))
 
     # --- 2. Which put?
-    st.sidebar.markdown("### ② Le put envisagé")
+    st.sidebar.markdown("### ② The put you are considering")
     K = float(st.sidebar.number_input(
-        "Strike K (devise du titre)", min_value=0.01, step=float(strike_step), key="strike",
-        help=f"Prix de vente garanti. Dernière clôture : {S0:,.2f}. "
-             "Un put protecteur a en général un strike un peu sous le cours."))
-    days = int(st.sidebar.number_input("Échéance (jours calendaires)", min_value=1, max_value=MAX_DAYS,
-                                       step=1, key="days", help="Durée de la protection. 182 jours ≈ 6 mois."))
+        "Strike K (share's currency)", min_value=0.01, step=float(strike_step), key="strike",
+        help=f"Guaranteed selling price. Last close: {S0:,.2f}. "
+             "A protective put usually has a strike a little below the price."))
+    days = int(st.sidebar.number_input("Expiry (calendar days)", min_value=1, max_value=MAX_DAYS,
+                                       step=1, key="days",
+                                       help="How long the protection lasts. 182 days ≈ 6 months."))
     premium_box = st.sidebar.container()
 
     # --- 3. Assumptions
-    st.sidebar.markdown("### ③ Hypothèses du modèle")
-    sigma_mode = st.sidebar.radio("Volatilité", [HIST_VOL, CUSTOM_VOL], horizontal=True, key="sigma_mode")
+    st.sidebar.markdown("### ③ Model assumptions")
+    sigma_mode = st.sidebar.radio("Volatility", [HIST_VOL, CUSTOM_VOL], horizontal=True, key="sigma_mode")
     if sigma_mode == HIST_VOL:
         sigma = hist_sigma
-        st.sidebar.caption(f"σ = {hist_sigma:.2%} par an, calculée sur {len(returns)} rendements observés.")
+        st.sidebar.caption(f"σ = {hist_sigma:.2%} per year, calculated from {len(returns)} observed returns.")
     else:
         st.session_state.setdefault("sigma_pct", float(min(300.0, max(1.0, round(hist_sigma * 100, 2)))))
-        sigma = st.sidebar.number_input("Volatilité annuelle σ (%)", min_value=1.0, max_value=300.0,
+        sigma = st.sidebar.number_input("Annual volatility σ (%)", min_value=1.0, max_value=300.0,
                                         step=0.5, key="sigma_pct") / 100.0
-    r = st.sidebar.number_input("Taux sans risque r (% par an)", min_value=-5.0, max_value=30.0,
+    r = st.sidebar.number_input("Risk-free rate r (% per year)", min_value=-5.0, max_value=30.0,
                                 step=0.25, key="r_pct") / 100.0
     if risk_free:
-        st.sidebar.caption(f"Par défaut : bon du Trésor US 13 semaines (^IRX), "
-                           f"{risk_free[0]:.2f} % au {risk_free[1]}.")
+        st.sidebar.caption(f"Default: 13-week US Treasury bill (^IRX), "
+                           f"{risk_free[0]:.2f}% on {risk_free[1]}.")
     else:
-        st.sidebar.caption(f"Par défaut : {DEFAULT_RATE_PCT:.2f} % (taux Yahoo ^IRX indisponible).")
-    q = st.sidebar.number_input("Dividende q (% par an)", min_value=0.0, max_value=25.0, step=0.25,
-                                key="q_pct", help="Rendement annuel du dividende. 0 si inconnu.") / 100.0
+        st.sidebar.caption(f"Default: {DEFAULT_RATE_PCT:.2f}% (Yahoo ^IRX rate unavailable).")
+    q = st.sidebar.number_input("Dividend yield q (% per year)", min_value=0.0, max_value=25.0, step=0.25,
+                                key="q_pct", help="Annual dividend yield. 0 if unknown.") / 100.0
 
     T = days / 365.0
     model_price = black_scholes(S0, K, T, r, sigma, "Put", q).price
     greeks = calculate_greeks(S0, K, T, r, sigma, "Put", q)
 
     with premium_box:
-        premium_mode = st.radio("Prime du put", [MODEL_PREMIUM, MANUAL_PREMIUM], horizontal=True,
+        premium_mode = st.radio("Put premium", [MODEL_PREMIUM, MANUAL_PREMIUM], horizontal=True,
                                 key="premium_mode",
-                                help="Prix du modèle Black–Scholes, ou prime réellement cotée.")
+                                help="The Black–Scholes model price, or the premium actually quoted.")
         if premium_mode == MANUAL_PREMIUM:
             st.session_state.setdefault("premium_manual", float(max(0.01, round(model_price, 2))))
-            premium = float(st.number_input("Prime payée par action", min_value=0.01, step=0.05,
+            premium = float(st.number_input("Premium paid per share", min_value=0.01, step=0.05,
                                             key="premium_manual"))
-            st.caption(f"Prix du modèle pour comparaison : {model_price:,.4f}.")
+            st.caption(f"Model price for comparison: {model_price:,.4f}.")
         else:
             premium = model_price
-            st.caption(f"Black–Scholes : {model_price:,.4f} par action.")
+            st.caption(f"Black–Scholes: {model_price:,.4f} per share.")
 
-    with st.sidebar.expander("À propos"):
-        st.write("Modèle Black–Scholes–Merton pour options européennes. Données : "
-                 "[Yahoo Finance](https://finance.yahoo.com/) via yfinance, clôtures journalières, "
-                 "pas de temps réel. Projet académique.")
+    with st.sidebar.expander("About"):
+        st.write("Black–Scholes–Merton model for European options. Data: "
+                 "[Yahoo Finance](https://finance.yahoo.com/) via yfinance, daily closes, "
+                 "not real time. Academic project.")
 
     p = Position(ticker=ticker, shares=shares, S0=S0, K=K, days=days, r=r, q=q, sigma=sigma,
                  model_price=model_price, premium=premium,
@@ -1028,17 +1032,18 @@ def main() -> None:
 
     # --- Header
     h1, h2, h3, h4 = st.columns(4)
-    h1.metric("Dernière clôture", money(S0), help=f"Observée le {data.index[-1]:%d/%m/%Y}. Pas un prix en temps réel.")
-    h2.metric("Valeur de la position", money(p.value), help=f"{shares:,} actions × dernière clôture.")
-    h3.metric("Volatilité historique", f"{hist_sigma:.2%}",
-              help=f"Calculée sur {len(returns)} rendements journaliers, annualisée par √252.")
-    h4.metric("Prime du put / action", f"{premium:,.4f}",
-              help="Prix du modèle Black–Scholes." if p.premium_is_model else "Prime saisie par l'utilisateur.")
-    st.caption(f"{provenance} · données du {data.index[0]:%d/%m/%Y} au {data.index[-1]:%d/%m/%Y} · "
-               f"récupérées le {fetched_at} · montants dans la devise de cotation du titre.")
+    h1.metric("Last close", money(S0),
+              help=f"Observed on {data.index[-1]:{DATE}}. Not a real-time price.")
+    h2.metric("Position value", money(p.value), help=f"{shares:,} shares × last close.")
+    h3.metric("Historical volatility", f"{hist_sigma:.2%}",
+              help=f"Calculated from {len(returns)} daily returns, annualised with √252.")
+    h4.metric("Put premium / share", f"{premium:,.4f}",
+              help="Black–Scholes model price." if p.premium_is_model else "Premium entered by the user.")
+    st.caption(f"{provenance} · data from {data.index[0]:{DATE}} to {data.index[-1]:{DATE}} · "
+               f"retrieved {fetched_at} · amounts in the share's quote currency.")
 
-    tabs = st.tabs(["🛡️ Décision", "⇄ Scénario", "∂ Taylor vs recalcul", "✎ Exemple chiffré",
-                    "◫ Données", "◎ Validation & limites"])
+    tabs = st.tabs(["🛡️ Decision", "⇄ Scenario", "∂ Taylor vs repricing", "✎ Worked example",
+                    "◫ Data", "◎ Validation & limits"])
     with tabs[0]:
         tab_decision(p)
     with tabs[1]:
@@ -1053,8 +1058,8 @@ def main() -> None:
         tab_validation(p, hist_sigma, provenance, fetched_at, data, returns)
 
     st.divider()
-    st.caption("OPTIONLAB · Projet académique · Les prix sont théoriques : ni conseil en investissement "
-               "ni cotation exécutable. Données Yahoo Finance via yfinance, sous réserve de disponibilité.")
+    st.caption("OPTIONLAB · Academic project · Prices are theoretical: neither investment advice nor "
+               "an executable quote. Yahoo Finance data via yfinance, subject to availability.")
 
 
 if __name__ == "__main__":

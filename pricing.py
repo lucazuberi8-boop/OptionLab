@@ -41,13 +41,13 @@ def black_scholes(
     At T = 0 the option is worth its intrinsic payoff.
     """
     if not all(math.isfinite(float(x)) for x in (S, K, T, r, sigma, q)):
-        raise ValueError("Les paramètres du modèle doivent être des nombres finis.")
+        raise ValueError("The model inputs must be finite numbers.")
     if S <= 0 or K <= 0 or sigma <= 0:
-        raise ValueError("Le cours, le strike et la volatilité doivent être > 0.")
+        raise ValueError("The share price, the strike and the volatility must be > 0.")
     if T < 0:
-        raise ValueError("L'échéance ne peut pas être négative.")
+        raise ValueError("The time to expiry cannot be negative.")
     if option_type not in ("Call", "Put"):
-        raise ValueError("Type d'option inconnu (Call ou Put).")
+        raise ValueError("Unknown option type (Call or Put).")
     if T == 0:
         payoff = max(S - K, 0.0) if option_type == "Call" else max(K - S, 0.0)
         return BSMResult(float(payoff), float("nan"), float("nan"))
@@ -75,7 +75,7 @@ def calculate_greeks(
     Theta: per calendar day passing.  Rho: per +1 percentage point of r.
     """
     if T <= 0:
-        raise ValueError("Les sensibilités ne sont pas définies à l'échéance (T = 0).")
+        raise ValueError("The sensitivities are not defined at expiry (T = 0).")
     d1, d2 = black_scholes(S, K, T, r, sigma, option_type, q)[1:]
     disc_q = math.exp(-q * T)
     disc_r = math.exp(-r * T)
@@ -157,7 +157,7 @@ def pnl_at_expiry(S0: float, K: float, premium: float, ST):
 def hedge_summary(S0: float, K: float, premium: float, T: float) -> dict[str, float]:
     """Key decision numbers of a protective put, per share."""
     if S0 <= 0 or K <= 0 or premium < 0 or T <= 0:
-        raise ValueError("Cours, strike et échéance doivent être > 0 ; la prime >= 0.")
+        raise ValueError("Share price, strike and time to expiry must be > 0; the premium >= 0.")
     return {
         # Worst case with the put: the share is sold at K, the premium is lost.
         "max_loss": S0 - K + premium,
@@ -179,10 +179,10 @@ def historical_volatility(prices: pd.Series) -> tuple[float, pd.Series]:
     clean = clean.where(clean > 0).dropna()
     returns = np.log(clean / clean.shift(1)).dropna()
     if len(returns) < 20:
-        raise ValueError("Au moins 21 cours valides sont requis pour estimer la volatilité.")
+        raise ValueError("At least 21 valid prices are needed to estimate the volatility.")
     volatility = float(returns.std(ddof=1) * math.sqrt(TRADING_DAYS))
     if not math.isfinite(volatility) or volatility <= 0:
-        raise ValueError("Volatilité historique nulle ou indéfinie : choisir un autre actif ou une autre période.")
+        raise ValueError("Historical volatility is zero or undefined: choose another share or another period.")
     return volatility, returns
 
 
@@ -201,13 +201,13 @@ def binomial_price(
     `american=True` it also values early exercise, which Black–Scholes cannot.
     """
     if min(S, K, T, sigma) <= 0 or steps < 1:
-        raise ValueError("Cours, strike, échéance, volatilité et nombre de pas doivent être > 0.")
+        raise ValueError("Share price, strike, time to expiry, volatility and number of steps must be > 0.")
     dt = T / steps
     up = math.exp(sigma * math.sqrt(dt))
     down = 1.0 / up
     prob = (math.exp((r - q) * dt) - down) / (up - down)
     if not 0.0 < prob < 1.0:
-        raise ValueError("Arbre binomial instable pour ces paramètres (volatilité trop faible face au taux).")
+        raise ValueError("The binomial tree is unstable for these inputs (volatility too low compared with the rate).")
     discount = math.exp(-r * dt)
     sign = 1.0 if option_type == "Call" else -1.0
 
@@ -246,8 +246,8 @@ def consistency_checks(
 
     greeks = calculate_greeks(S, K, T, r, sigma, option_type, q)
     return {
-        "Parité call-put : C − P = S·e^(−qT) − K·e^(−rT)": (call - put, parity_target),
-        "Delta vs différence finie": (greeks["Delta"], numeric_delta),
-        "Gamma vs différence finie": (greeks["Gamma"], numeric_gamma),
-        "Vega vs différence finie": (greeks["Vega"], numeric_vega),
+        "Put–call parity: C − P = S·e^(−qT) − K·e^(−rT)": (call - put, parity_target),
+        "Delta vs finite difference": (greeks["Delta"], numeric_delta),
+        "Gamma vs finite difference": (greeks["Gamma"], numeric_gamma),
+        "Vega vs finite difference": (greeks["Vega"], numeric_vega),
     }

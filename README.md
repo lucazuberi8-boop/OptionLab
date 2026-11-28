@@ -7,18 +7,18 @@ Live app: https://optionlab-finance-2026.streamlit.app/
 **using** daily Yahoo Finance prices, the Black–Scholes–Merton price of the put and a
 Taylor (Delta–Gamma) approximation checked against full repricing.
 
-The interface is in French. Semester project, Mathematics for finance.
+Semester project, Mathematics for finance.
 
 ## What the tool answers
 
 | Question | Tab |
 |---|---|
-| What does the protection cost, what is my maximum loss, and below which price does the put pay for itself? Which strike gives the best trade-off? | Décision |
-| What happens to my position, with and without the put, if the market moves before expiry? | Scénario |
-| Can I trust the Delta / Gamma shortcut instead of repricing the put, and up to which size of move? | Taylor vs recalcul |
-| How is one result obtained, step by step, from the source prices to the decision? | Exemple chiffré |
-| Where do the data come from and how were they cleaned? | Données |
-| Are the numbers right, and when should the tool not be relied on? | Validation & limites |
+| What does the protection cost, what is my maximum loss, and below which price does the put pay for itself? Which strike gives the best trade-off? | Decision |
+| What happens to my position, with and without the put, if the market moves before expiry? | Scenario |
+| Can I trust the Delta / Gamma shortcut instead of repricing the put, and up to which size of move? | Taylor vs repricing |
+| How is one result obtained, step by step, from the source prices to the decision? | Worked example |
+| Where do the data come from and how were they cleaned? | Data |
+| Are the numbers right, and when should the tool not be relied on? | Validation & limits |
 
 Baseline scenario: the shares alone. Alternative scenario: the shares plus one put per share.
 
@@ -70,7 +70,7 @@ In the app every figure is labelled as observed, calculated or hypothetical.
 | Option premiums (optional) | Yahoo Finance option chain: `bid`, `ask`, `lastPrice`, `impliedVolatility` |
 
 Cleaning, in this order: rows with a missing or infinite price are dropped, then rows with a
-price ≤ 0, then duplicate dates (the last one is kept). The "Données" tab shows how many rows
+price ≤ 0, then duplicate dates (the last one is kept). The "Data" tab shows how many rows
 each step removed. Returns are daily log returns of the adjusted close,
 `r_t = ln(P_t / P_{t-1})`; volatility is their sample standard deviation times √252.
 
@@ -79,8 +79,8 @@ share, 251 trading days from 2025-11-18 to 2026-11-17, no missing values. Column
 `AAPL_Adj_Close`, `MSFT_Adj_Close`, `NVDA_Adj_Close`. It was added to this repository on
 2026-11-18 and is used only when Yahoo Finance cannot be reached.
 
-To reproduce any figure, use the "Télécharger les données et les rendements" button in the
-"Données" tab: the file holds the exact prices and returns behind the numbers on screen.
+To reproduce any figure, use the "Download the data and returns" button in the
+"Data" tab: the file holds the exact prices and returns behind the numbers on screen.
 
 ## Method
 
@@ -100,7 +100,7 @@ To reproduce any figure, use the "Télécharger les données et les rendements" 
   formula to about one cent on the user's own put.
 - Put–call parity and Greeks against finite differences.
 - Extreme and invalid inputs (expiry today, far strikes, near-zero volatility, zero
-  volatility, negative strike), shown live in the "Validation & limites" tab.
+  volatility, negative strike), shown live in the "Validation & limits" tab.
 - `tests/test_pricing.py` repeats these checks automatically.
 
 ## Limits
