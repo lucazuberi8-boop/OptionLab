@@ -116,6 +116,35 @@ def test_protective_put_caps_the_loss():
     assert near[1] < 92.0 - S    # at 92 the premium has cost more than the put paid
 
 
+def test_protective_call_caps_the_loss_of_a_short_position():
+    strike, premium = 105.0, 4.0
+    unhedged, hedged = pnl_at_expiry(S, strike, premium, np.array([50.0, 100.0, 105.0, 150.0, 1000.0]), "Call")
+    summary = hedge_summary(S, strike, premium, T, "Call")
+    assert summary["max_loss"] == 9.0                    # 105 − 100 + 4
+    assert hedged.min() == pytest.approx(-summary["max_loss"])
+    assert unhedged[-1] == pytest.approx(-900.0)         # without the call the loss has no limit
+    assert hedged[0] == pytest.approx(unhedged[0] - premium)   # a fall is a gain, less the premium
+    assert summary["payoff_threshold"] == 109.0          # above it the call has paid for itself
+    assert summary["breakeven"] == 96.0                  # below it the hedged short makes money
+    near = pnl_at_expiry(S, strike, premium, np.array([110.0, 108.0]), "Call")[1]
+    assert near[0] > S - 110.0   # at 110 the hedged position does better than the short alone
+    assert near[1] < S - 108.0   # at 108 the premium has cost more than the call paid
+
+
+def test_put_and_call_protection_are_mirror_images():
+    """A put 5 below the price and a call 5 above it, same premium: same maximum loss."""
+    put = hedge_summary(S, 95.0, 4.0, T, "Put")
+    call = hedge_summary(S, 105.0, 4.0, T, "Call")
+    assert put["max_loss"] == call["max_loss"]
+    assert put["payoff_threshold"] - S == -(call["payoff_threshold"] - S)
+    assert put["breakeven"] - S == -(call["breakeven"] - S)
+
+
+def test_unknown_option_type_is_refused():
+    with pytest.raises(ValueError):
+        hedge_summary(S, K, 4.0, T, "Straddle")
+
+
 def test_historical_volatility_matches_a_manual_calculation():
     rng = np.random.default_rng(0)
     prices = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.01, 60))))

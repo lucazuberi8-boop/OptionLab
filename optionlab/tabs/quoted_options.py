@@ -1,4 +1,4 @@
-"""Optional section of the Decision tab: real quoted put premiums against the model price."""
+"""Optional section of the Decision tab: real quoted premiums against the model price."""
 
 from __future__ import annotations
 
@@ -9,10 +9,13 @@ import pandas as pd
 import streamlit as st
 
 from optionlab.config import MANUAL_PREMIUM, MAX_DAYS
-from optionlab.market_data import fetch_expiries, fetch_puts
+from optionlab.market_data import fetch_expiries, fetch_options
 from optionlab.position import Position
 from optionlab.pricing import black_scholes
 from optionlab.ui import show_table
+
+# Quoted strikes shown, as a fraction of the share price.
+STRIKE_RANGE = {"Put": (0.70, 1.10), "Call": (0.90, 1.30)}
 
 
 def use_contract(strike: float, days: int, premium: float) -> None:
@@ -23,14 +26,15 @@ def use_contract(strike: float, days: int, premium: float) -> None:
     st.session_state["premium_manual"] = float(max(0.01, round(premium, 4)))
 
 
-def quoted_puts(p: Position) -> None:
-    """Optional: real quoted put premiums, compared with the model price."""
+def quoted_options(p: Position) -> None:
+    """Optional: real quoted put or call premiums, compared with the model price."""
+    opt = p.opt
     with st.expander("Premiums actually quoted on the market (Yahoo Finance) — optional"):
         st.caption("Quotes can be delayed, missing outside trading hours, or unavailable. "
                    "Options on US shares are American-style: a gap with the European model "
                    "is expected and is not an anomaly.")
         flag = f"chain_loaded_{p.ticker}"
-        if st.button("Load quoted puts", key=f"chain_button_{p.ticker}"):
+        if st.button(f"Load quoted {opt}s", key=f"chain_button_{p.ticker}"):
             st.session_state[flag] = True
         if not st.session_state.get(flag, False):
             return
@@ -46,12 +50,14 @@ def quoted_puts(p: Position) -> None:
                                   format_func=lambda e: f"{e} (in {days_to[e]} days)",
                                   key=f"expiry_{p.ticker}")
             days_q = days_to[expiry]
-            raw = fetch_puts(p.ticker, expiry)
+            raw = fetch_options(p.ticker, expiry, p.option_type)
             if "strike" not in raw:
                 raise ValueError("The option chain holds no usable strikes.")
-            raw = raw[(raw.strike >= 0.70 * p.S0) & (raw.strike <= 1.10 * p.S0)].sort_values("strike")
+            lowest, highest = STRIKE_RANGE[p.option_type]
+            raw = raw[(raw.strike >= lowest * p.S0) & (raw.strike <= highest * p.S0)].sort_values("strike")
             if raw.empty:
-                st.info("No quoted strike between 70% and 110% of the price for this expiry.")
+                st.info(f"No quoted strike between {lowest:.0%} and {highest:.0%} of the price "
+                        "for this expiry.")
                 return
 
             def column(name: str) -> pd.Series:
@@ -63,7 +69,7 @@ def quoted_puts(p: Position) -> None:
             has_mid = (bid > 0) & (ask > 0)
             quote = ((bid + ask) / 2).where(has_mid, last)
             model = raw.strike.map(
-                lambda k: black_scholes(p.S0, float(k), days_q / 365.0, p.r, p.sigma, "Put", p.q).price
+                lambda k: black_scholes(p.S0, float(k), days_q / 365.0, p.r, p.sigma, p.option_type, p.q).price
             )
             table = pd.DataFrame({
                 "Strike": raw.strike.astype(float),
@@ -90,7 +96,7 @@ def quoted_puts(p: Position) -> None:
             chosen = st.selectbox("Contract to use in the tool", strikes,
                                   index=int(np.argmin(np.abs(np.asarray(strikes) - p.K))),
                                   format_func=lambda k: f"Strike {k:,.2f}",
-                                  key=f"quoted_strike_{p.ticker}_{expiry}")
+                                  key=f"quoted_strike_{p.ticker}_{expiry}_{opt}")
             row = usable[usable["Strike"] == chosen].iloc[0]
             st.button(
                 f"Use this contract: strike {chosen:,.2f}, premium {row['Quoted premium']:,.4f}",
@@ -98,4 +104,4 @@ def quoted_puts(p: Position) -> None:
                 key=f"use_contract_{p.ticker}",
             )
         except Exception as exc:
-            st.warning(f"Quoted puts unavailable: {exc}")
+            st.warning(f"Quoted {opt}s unavailable: {exc}")

@@ -46,6 +46,9 @@ def render(p: Position, m: Market, scenario: dict) -> None:
         "the user's own shares, in which every number can be traced from the source prices through the "
         "formula to the result."
     )
+    st.caption("The same calculation covers the mirror case, chosen in the sidebar: shares sold short, "
+               "protected by a call against a rise in the price. There the free alternative is a "
+               "buy-stop order, which has the same absence of a price guarantee [3].")
 
     st.markdown("#### 1. Evidence of need")
     st.markdown(
@@ -106,12 +109,12 @@ def render(p: Position, m: Market, scenario: dict) -> None:
     st.markdown(
         "**What a knowledgeable person still has to do with an AI assistant**\n"
         "- **Specify:** the volatility and how it was estimated (the assistant cannot see the price "
-        "history), the day count (days / 365), European exercise, one put per share, and whether the "
+        f"history), the day count (days / 365), European exercise, one {p.opt} per share, and whether the "
         "premium paid is the model price or a quote.\n"
-        "- **Verify:** the values of N(d₁) and N(d₂) and the put price to the cent, the sign of Delta, "
+        f"- **Verify:** the values of N(d₁) and N(d₂) and the {p.opt} price to the cent, the sign of Delta, "
         "and that the scenario result subtracts the premium paid. Arithmetic done in text can slip.\n"
         "- **Interpret:** a price is not a decision. The cost has to be set against the cap on the loss "
-        "and the price below which the put pays for itself.\n\n"
+        f"and the price {p.beyond} which the {p.opt} pays for itself.\n\n"
         "If the assistant's numbers match, that should be reported as such. What the tool then adds is "
         "repeatability (change the strike and everything updates), traceable data, scenario controls and "
         "assumptions that stay visible."

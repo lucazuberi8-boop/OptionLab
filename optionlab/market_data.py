@@ -88,16 +88,18 @@ def fetch_expiries(ticker: str) -> tuple[str, ...]:
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def fetch_puts(ticker: str, expiry: str) -> pd.DataFrame:
-    table = yf.Ticker(ticker).option_chain(expiry).puts
+def fetch_options(ticker: str, expiry: str, option_type: str) -> pd.DataFrame:
+    """Quoted puts or calls of one expiry, from the Yahoo Finance option chain."""
+    chain = yf.Ticker(ticker).option_chain(expiry)
+    table = chain.puts if option_type == "Put" else chain.calls
     if table is None or table.empty:
-        raise ValueError("No quoted put for this expiry.")
+        raise ValueError(f"No quoted {option_type.lower()} for this expiry.")
     return table.copy()
 
 
 def clear_caches() -> None:
     """Forget every downloaded value, so the next run fetches fresh data."""
-    for cached in (fetch_yahoo, fetch_risk_free, fetch_expiries, fetch_puts):
+    for cached in (fetch_yahoo, fetch_risk_free, fetch_expiries, fetch_options):
         cached.clear()
 
 

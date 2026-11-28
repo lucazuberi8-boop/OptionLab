@@ -21,6 +21,7 @@ class Position:
     premium_is_model: bool
     sigma_is_hist: bool  # True when sigma is the historical estimate
     greeks: dict
+    option_type: str = "Put"   # "Put": shares held; "Call": shares sold short
 
     @property
     def T(self) -> float:
@@ -29,3 +30,40 @@ class Position:
     @property
     def value(self) -> float:
         return self.shares * self.S0
+
+    @property
+    def is_put(self) -> bool:
+        return self.option_type == "Put"
+
+    @property
+    def side(self) -> int:
+        """+1 when the shares are held (put), −1 when they were sold short (call)."""
+        return 1 if self.is_put else -1
+
+    # --- Words that depend on the direction of the protection
+    @property
+    def opt(self) -> str:
+        return self.option_type.lower()
+
+    @property
+    def adverse(self) -> str:
+        """The price move the option protects against."""
+        return "fall" if self.is_put else "rise"
+
+    @property
+    def favourable(self) -> str:
+        return "rise" if self.is_put else "fall"
+
+    @property
+    def beyond(self) -> str:
+        """Side of the threshold on which the option pays off."""
+        return "below" if self.is_put else "above"
+
+    @property
+    def profit_side(self) -> str:
+        """Side of the break-even on which the hedged position makes money."""
+        return "above" if self.is_put else "below"
+
+    @property
+    def holding(self) -> str:
+        return "shares" if self.is_put else "shares sold short"

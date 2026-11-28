@@ -53,6 +53,21 @@ def test_changing_the_inputs_recalculates(offline):
     assert after != before
 
 
+def test_switching_to_a_call_protects_a_short_position(offline):
+    app = run_app()
+    app.radio(key="option_type").set_value("Call").run()
+    assert not app.exception
+    metrics = {m.label: m.value for m in app.metric}
+    assert "Maximum loss with call" in metrics and "Call pays off above" in metrics
+    # The default call strike is above the price (5% out of the money), unlike the put's.
+    assert app.session_state["strike"] > 351.91
+    # A rise hurts shares sold short: the default scenario is a +20% move and a loss without the call.
+    assert app.slider(key="shock_spot_call").value == 20
+    assert metrics["Without call (baseline)"].startswith("-")
+    assert float(metrics["With call (alternative)"].replace(",", "")) > float(
+        metrics["Without call (baseline)"].replace(",", ""))
+
+
 def test_an_invalid_ticker_is_refused_with_a_message(offline):
     app = run_app("AA PL!")
     assert not app.exception
@@ -72,7 +87,7 @@ def test_ai_prompt_and_reference_use_the_same_inputs():
                  model_price=price, premium=price, premium_is_model=True, sigma_is_hist=True,
                  greeks=calculate_greeks(S0, K, days / 365, r, sigma, "Put"))
     shock = {"spot_pct": -20, "vol_pp": 0.0, "elapsed": 0, "S1": 80.0, "sigma1": sigma,
-             "T1": days / 365, "put1": black_scholes(80.0, K, days / 365, r, sigma, "Put").price}
+             "T1": days / 365, "option_value": black_scholes(80.0, K, days / 365, r, sigma, "Put").price}
 
     prompt = ai_prompt(p, shock, n_returns=250)
     assert "100 shares of XYZ" in prompt and "strike 95.00" in prompt and "250 daily log returns" in prompt
@@ -81,4 +96,4 @@ def test_ai_prompt_and_reference_use_the_same_inputs():
     assert answers["Theoretical put price per share"] == f"{price:,.4f}"
     assert answers["Profit or loss without the put"] == "-2,000.00"
     # With no change in volatility or date, the scenario's put is the full repricing.
-    assert answers["Change in the put, full repricing"] == f"{shock['put1'] - price:+,.4f}"
+    assert answers["Change in the put, full repricing"] == f"{shock['option_value'] - price:+,.4f}"

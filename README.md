@@ -28,6 +28,11 @@ Semester project, Mathematics for finance.
 
 Baseline scenario: the shares alone. Alternative scenario: the shares plus one put per share.
 
+**Put or call.** The sidebar offers the mirror case as well. A *put* protects shares you own
+against a fall in the price. A *call* protects shares you have sold short against a rise. The
+same calculations apply with the direction reversed: the maximum loss becomes
+strike − price + premium, and the call pays for itself above strike + premium.
+
 ## Run it locally
 
 ```bash
@@ -50,10 +55,11 @@ python -m pytest
 | Input | Unit | Nature |
 |---|---|---|
 | Ticker, history window | — | choice |
-| Number of shares held | shares | choice |
+| Number of shares held (put) or sold short (call) | shares | choice |
+| Type of protection | put or call | choice |
 | Strike K | quote currency per share | choice |
 | Expiry | calendar days (T = days / 365) | choice |
-| Put premium | quote currency per share | model price, or a quoted premium typed in or picked from the option chain |
+| Option premium | quote currency per share | model price, or a quoted premium typed in or picked from the option chain |
 | Volatility σ | % per year | calculated from the price history, or typed in |
 | Risk-free rate r | % per year | defaults to the 13-week US Treasury bill yield (Yahoo `^IRX`), editable |
 | Dividend yield q | % per year | assumption, default 0 |
@@ -91,6 +97,7 @@ To reproduce any figure, use the "Download the data and returns" button in the
 - **Price of the put** — Black–Scholes–Merton, European exercise, continuous dividend yield.
 - **Decision numbers**, per share, with S the current price, K the strike and p the premium:
   maximum loss = S − K + p; the put pays for itself below K − p at expiry; cost = p / S.
+  For a call on shares sold short: maximum loss = K − S + p; it pays for itself above K + p.
 - **Sensitivity** — second-order Taylor expansion of the put value,
   `ΔP ≈ Delta·ΔS + ½·Gamma·ΔS² + Vega·Δσ + Theta·Δt`, compared with full repricing.
   The simpler approach is Delta alone; the app shows the range of price moves on which each
@@ -186,7 +193,7 @@ optionlab/
     ui.py                  page style and chart helpers
     tabs/
         decision.py        tab 1: cost, maximum loss, strike comparison
-        quoted_puts.py     tab 1, optional section: real quoted premiums
+        quoted_options.py  tab 1, optional section: real quoted premiums
         scenario.py        tab 2: market shock before expiry
         taylor.py          tab 3: Delta / Gamma approximation against repricing
         example.py         tab 4: worked example

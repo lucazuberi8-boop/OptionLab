@@ -19,16 +19,20 @@ def render(p: Position, scenario: dict) -> None:
     N = p.shares
     g = p.greeks
     st.markdown("### Can the sensitivities shortcut be trusted?")
-    st.write("Brokers display a put's Delta and Gamma. They let you estimate, without recomputing "
-             "anything, how the put reacts to a move in the share price: this is a Taylor expansion "
-             "of the put's value around the current price.")
-    st.latex(r"P(S_0+\Delta S)-P(S_0)\;\approx\;\underbrace{\Delta\cdot\Delta S}_{\text{1st order}}"
-             r"\;+\;\underbrace{\tfrac12\,\Gamma\cdot(\Delta S)^2}_{\text{2nd order}}"
-             r"\qquad \Delta=\frac{\partial P}{\partial S},\quad \Gamma=\frac{\partial^2 P}{\partial S^2}")
+    opt = p.opt
+    V = "P" if p.is_put else "C"  # symbol of the option's value in the formulas
+    st.write(f"Brokers display a {opt}'s Delta and Gamma. They let you estimate, without recomputing "
+             f"anything, how the {opt} reacts to a move in the share price: this is a Taylor expansion "
+             f"of the {opt}'s value around the current price.")
+    st.latex(rf"{V}(S_0+\Delta S)-{V}(S_0)\;\approx\;\underbrace{{\Delta\cdot\Delta S}}_{{\text{{1st order}}}}"
+             rf"\;+\;\underbrace{{\tfrac12\,\Gamma\cdot(\Delta S)^2}}_{{\text{{2nd order}}}}"
+             rf"\qquad \Delta=\frac{{\partial {V}}}{{\partial S}},"
+             rf"\quad \Gamma=\frac{{\partial^2 {V}}}{{\partial S^2}}")
 
     k1, k2, k3 = st.columns(3)
-    k1.metric("Put Delta", f"{g['Delta']:+.4f}", help="Change in the put for +1 in the share price.")
-    k2.metric("Put Gamma", f"{g['Gamma']:.5f}", help="Change in Delta for +1 in the share price.")
+    k1.metric(f"{p.option_type} Delta", f"{g['Delta']:+.4f}",
+              help=f"Change in the {opt} for +1 in the share price.")
+    k2.metric(f"{p.option_type} Gamma", f"{g['Gamma']:.5f}", help="Change in Delta for +1 in the share price.")
     with k3:
         tolerance_pct = st.number_input(
             "Tolerated error (% of the position's value)", min_value=0.01, max_value=10.0,
@@ -39,7 +43,7 @@ def render(p: Position, scenario: dict) -> None:
     shocks = np.arange(-50.0, 50.5, 0.5)
     dS = p.S0 * shocks / 100.0
     exact = np.array([
-        black_scholes(p.S0 + float(d), p.K, p.T, p.r, p.sigma, "Put", p.q).price for d in dS
+        black_scholes(p.S0 + float(d), p.K, p.T, p.r, p.sigma, p.option_type, p.q).price for d in dS
     ]) - p.model_price
     order1 = g["Delta"] * dS
     order2 = order1 + 0.5 * g["Gamma"] * dS**2
@@ -54,8 +58,8 @@ def render(p: Position, scenario: dict) -> None:
         fig.add_trace(go.Scatter(x=shocks, y=order2, name="Delta + Gamma (2nd order)",
                                  line=dict(color=TEAL, width=2.2, dash="dash")))
         fig.update_xaxes(title="Change in share price (%)")
-        fig.update_yaxes(title="Change in put value / share")
-        show_chart(beautify(fig, "Change in the put: three ways to compute it", 400))
+        fig.update_yaxes(title=f"Change in {opt} value / share")
+        show_chart(beautify(fig, f"Change in the {opt}: three ways to compute it", 400))
     with right:
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=shocks, y=(order1 - exact) * N, name="Error, Delta only",
@@ -76,17 +80,19 @@ def render(p: Position, scenario: dict) -> None:
     reading(
         f"<b>In plain words.</b> With a tolerance of {money(tolerance)}, Delta alone is enough for moves "
         f"from {low1:+.1f}% to {high1:+.1f}%; adding Gamma widens the range to {low2:+.1f}% … {high2:+.1f}%. "
-        "Delta alone assumes the put always protects in the same proportion. In reality, the further the "
-        "price falls, the more the put protects (its Delta moves towards −1): the linear approximation "
-        "<b>underestimates the protection in a crash</b>, exactly when it matters. For small day-to-day "
-        "moves the shortcut is enough; to decide on a hedge against a large fall, full repricing is "
+        f"Delta alone assumes the {opt} always protects in the same proportion. In reality, the further the "
+        f"price {p.adverse}s, the more the {opt} protects (its Delta moves towards {'−1' if p.is_put else '+1'}): "
+        "the linear approximation "
+        f"<b>underestimates the protection in a {'crash' if p.is_put else 'sharp rise'}</b>, exactly when it "
+        "matters. For small day-to-day "
+        f"moves the shortcut is enough; to decide on a hedge against a large {p.adverse}, full repricing is "
         "needed (Scenario tab)."
     )
 
     st.markdown("#### Breakdown of the chosen scenario")
     dS_s = scenario["S1"] - p.S0
     terms = taylor_terms(g, dS_s, scenario["vol_pp"], scenario["elapsed"])
-    exact_s = scenario["put1"] - p.model_price
+    exact_s = scenario["option_value"] - p.model_price
     total = sum(terms.values())
     rows = [
         ("Delta · ΔS", f"{g['Delta']:+.4f} × {dS_s:+,.2f}", terms["Delta"]),
@@ -94,7 +100,7 @@ def render(p: Position, scenario: dict) -> None:
         ("Vega · Δσ", f"{g['Vega']:.4f} × {scenario['vol_pp']:+.1f} pt", terms["Vega"]),
         ("Theta · days", f"{g['Theta']:+.4f} × {scenario['elapsed']} d", terms["Theta"]),
         ("Sum of the terms (Taylor)", "", total),
-        ("Full repricing", "P(scenario) − P(today)", exact_s),
+        ("Full repricing", f"{V}(scenario) − {V}(today)", exact_s),
         ("Approximation error", "", total - exact_s),
     ]
     table = pd.DataFrame(rows, columns=["Term", "Calculation", "Per share"])

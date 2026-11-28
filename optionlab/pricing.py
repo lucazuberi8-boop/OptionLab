@@ -139,32 +139,47 @@ def tolerance_range(shocks: np.ndarray, errors: np.ndarray, tolerance: float) ->
 
 
 # -----------------------------------------------------------------------------
-# Protective put: shares + one put per share
+# Protective option: one option per share
+#   Put  protects shares that are held, against a fall in the price.
+#   Call protects shares that were sold short, against a rise in the price.
 # -----------------------------------------------------------------------------
-def pnl_at_expiry(S0: float, K: float, premium: float, ST):
-    """Profit per share at expiry, without and with the put.
+def position_side(option_type: str) -> float:
+    """+1 when the shares are held (protected by a put), −1 when sold short (call)."""
+    if option_type not in ("Call", "Put"):
+        raise ValueError("Unknown option type (Call or Put).")
+    return 1.0 if option_type == "Put" else -1.0
 
-    Unhedged: ST − S0.
-    Hedged:   ST − S0 + max(K − ST, 0) − premium.
+
+def pnl_at_expiry(S0: float, K: float, premium: float, ST, option_type: str = "Put"):
+    """Profit per share at expiry, without and with the protective option.
+
+    Put,  shares held:        unhedged ST − S0;  hedged adds max(K − ST, 0) − premium.
+    Call, shares sold short:  unhedged S0 − ST;  hedged adds max(ST − K, 0) − premium.
     Interest on the premium and transaction costs are ignored.
     """
+    side = position_side(option_type)
     ST = np.asarray(ST, dtype=float)
-    unhedged = ST - S0
-    hedged = unhedged + np.maximum(K - ST, 0.0) - premium
+    unhedged = side * (ST - S0)
+    hedged = unhedged + np.maximum(side * (K - ST), 0.0) - premium
     return unhedged, hedged
 
 
-def hedge_summary(S0: float, K: float, premium: float, T: float) -> dict[str, float]:
-    """Key decision numbers of a protective put, per share."""
+def hedge_summary(S0: float, K: float, premium: float, T: float,
+                  option_type: str = "Put") -> dict[str, float]:
+    """Key decision numbers of a protective put or call, per share."""
     if S0 <= 0 or K <= 0 or premium < 0 or T <= 0:
         raise ValueError("Share price, strike and time to expiry must be > 0; the premium >= 0.")
+    side = position_side(option_type)
     return {
-        # Worst case with the put: the share is sold at K, the premium is lost.
-        "max_loss": S0 - K + premium,
-        # Below this price at expiry the hedged position beats the unhedged one.
-        "payoff_threshold": K - premium,
-        # Above this price at expiry the hedged position makes money.
-        "breakeven": S0 + premium,
+        # Worst case: the option is exercised at K and the premium is lost.
+        # Put: S0 − K + premium.  Call: K − S0 + premium.
+        "max_loss": side * (S0 - K) + premium,
+        # Beyond this price at expiry the hedged position beats the unhedged one
+        # (below it for a put, above it for a call).
+        "payoff_threshold": K - side * premium,
+        # Price at expiry from which the hedged position makes money
+        # (above it for a put, below it for a call).
+        "breakeven": S0 + side * premium,
         "cost_pct": premium / S0,
         "cost_pct_annual": premium / S0 / T,
     }
