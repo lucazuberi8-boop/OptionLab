@@ -1,0 +1,8 @@
+# Force the dark theme: the app's custom background is dark, so the default
+# light theme would print dark labels on it and make the inputs unreadable.
+[theme]
+base = "dark"
+primaryColor = "#2DD4BF"
+backgroundColor = "#080F1F"
+secondaryBackgroundColor = "#0D1728"
+textColor = "#E7EDF6"
