@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 import streamlit as st
 
 from optionlab.config import (
@@ -18,8 +16,8 @@ from optionlab.config import (
 from optionlab.market_data import Market, clear_caches, fetch_risk_free
 from optionlab.position import Position
 from optionlab.pricing import black_scholes, calculate_greeks
+from optionlab.tickers import TICKERS, label
 
-TICKER_PATTERN = r"[A-Z0-9.^=\-]{1,24}"
 OPTION_TYPES = ["Put", "Call"]
 
 
@@ -29,21 +27,21 @@ def current_option_type() -> str:
 
 
 def choose_share() -> tuple[str, str]:
-    """Step 1: which share, and how much history. Stops the page on an invalid ticker."""
+    """Step 1: which share, and how much history.
+
+    The share is picked from a closed list that can be searched by typing, so a ticker
+    that does not exist cannot be entered.
+    """
     holding = "hold" if current_option_type() == "Put" else "sold short"
     st.sidebar.markdown(f"### ① The share you {holding}")
-    ticker = st.sidebar.text_input(
-        "Yahoo Finance ticker", "AAPL", max_chars=24,
-        help="Examples: AAPL, MSFT, NVDA, MC.PA, NESN.SW.",
-    ).strip().upper()
+    ticker = st.sidebar.selectbox(
+        "Yahoo Finance ticker", list(TICKERS), index=0, format_func=label, key="ticker",
+        help="Open the list, or type a symbol or a company name to search it.",
+    )
     period = st.sidebar.selectbox("History used for volatility", list(PERIODS), index=1,
                                   format_func=PERIODS.get)
     if st.sidebar.button("↻ Refresh the data", width="stretch"):
         clear_caches()
-    if not re.fullmatch(TICKER_PATTERN, ticker):
-        st.warning("Enter a valid Yahoo ticker: letters, digits, dot or hyphen "
-                   "(examples: AAPL, MC.PA).")
-        st.stop()
     return ticker, period
 
 

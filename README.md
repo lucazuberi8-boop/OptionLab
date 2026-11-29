@@ -1,7 +1,7 @@
 # OptionLab 
 ## Should you protect your shares with a put?
 
-Live app: https://optionlab-finance-2026.streamlit.app/
+Live app: https://optionlab-interactive.streamlit.app/
 
 **For** a retail investor who owns shares and fears a fall in the price,
 **OptionLab helps decide** whether to buy a protective put and at which strike,
@@ -54,7 +54,8 @@ python -m pytest
 
 | Input | Unit | Nature |
 |---|---|---|
-| Ticker, history window | — | choice |
+| Share | Yahoo Finance ticker | picked from a searchable list of 58 shares, so a ticker that does not exist cannot be entered |
+| History window | 6 months to 10 years | choice |
 | Number of shares held (put) or sold short (call) | shares | choice |
 | Type of protection | put or call | choice |
 | Strike K | quote currency per share | choice |
@@ -187,6 +188,7 @@ optionlab/
     market_data.py         Yahoo Finance prices, cleaning, saved fallback file
     position.py            the investor's position: shares, put, assumptions
     sidebar.py             the inputs
+    tickers.py             the shares offered in the sidebar
     ai_comparison.py       the prompt for an AI assistant and the tool's own answers
     config.py              constants: colours, labels, limits
     formatting.py          how amounts are displayed

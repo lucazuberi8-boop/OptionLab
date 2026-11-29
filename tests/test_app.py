@@ -4,6 +4,7 @@ Yahoo Finance is made unreachable, so the app must fall back to the saved
 dataset. This checks that every tab still renders after a change to the code.
 """
 
+import re
 from pathlib import Path
 from unittest import mock
 
@@ -14,6 +15,7 @@ from streamlit.testing.v1 import AppTest
 from optionlab.ai_comparison import ai_prompt, ai_reference
 from optionlab.position import Position
 from optionlab.pricing import black_scholes, calculate_greeks
+from optionlab.tickers import TICKERS, label
 
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
 
@@ -28,7 +30,7 @@ def offline():
 def run_app(ticker: str = "AAPL") -> AppTest:
     app = AppTest.from_file(APP, default_timeout=60).run()
     if ticker != "AAPL":
-        app.text_input[0].set_value(ticker).run()
+        app.selectbox(key="ticker").set_value(ticker).run()
     return app
 
 
@@ -68,10 +70,24 @@ def test_switching_to_a_call_protects_a_short_position(offline):
         metrics["Without call (baseline)"].replace(",", ""))
 
 
-def test_an_invalid_ticker_is_refused_with_a_message(offline):
-    app = run_app("AA PL!")
-    assert not app.exception
-    assert any("valid Yahoo ticker" in w.value for w in app.warning)
+def test_the_share_is_picked_from_a_closed_list(offline):
+    """No free-text field: a ticker that does not exist cannot be entered."""
+    app = run_app()
+    assert len(app.text_input) == 0
+    choices = app.selectbox(key="ticker")
+    assert choices.options == [label(t) for t in TICKERS]
+    assert choices.value == "AAPL"
+    with pytest.raises(ValueError):
+        choices.set_value("NOT-A-TICKER").run()
+
+
+def test_every_listed_ticker_is_well_formed():
+    assert len(TICKERS) == len(set(TICKERS))
+    for ticker, name in TICKERS.items():
+        assert re.fullmatch(r"[A-Z]{1,5}(-[A-Z])?(\.[A-Z]{2})?", ticker), ticker
+        assert name.strip()
+    # The three shares of the saved dataset must stay available for the offline fallback.
+    assert {"AAPL", "MSFT", "NVDA"} <= set(TICKERS)
 
 
 def test_a_share_without_saved_data_gives_a_clear_error(offline):

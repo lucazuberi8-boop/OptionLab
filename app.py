@@ -54,7 +54,7 @@ def load_market_or_stop(ticker: str, period: str) -> Market:
             m = load_market(ticker, period)
     except DataUnavailable as exc:
         st.error(f"Could not fetch {ticker} from Yahoo Finance: {exc}")
-        st.info("Check the ticker or try again in a few minutes: Yahoo sometimes limits "
+        st.info("Try again in a few minutes: Yahoo sometimes limits "
                 "requests. AAPL, MSFT and NVDA have a saved local file.")
         st.stop()
     except ValueError as exc:
